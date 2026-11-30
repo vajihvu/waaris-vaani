@@ -17,7 +17,7 @@ def test_config_flags_false_with_no_keys(client: TestClient) -> None:
     assert data["llm_enabled"] is False
     assert data["stt_server_enabled"] is False
     assert data["demo_mode"] is True
-    assert len(data["samples"]) == 3
+    assert len(data["samples"]) == 5
 
 
 def test_create_case_requires_consent(client: TestClient) -> None:

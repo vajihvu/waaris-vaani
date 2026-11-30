@@ -120,6 +120,13 @@ waaris-vaani/
 - Recognition of heavy dialects can be wrong, which is why every output goes through a spoken read-back and operator verification.
 - No Aadhaar numbers or other identity numbers are collected by the app.
 
+## Limitations
+
+- **Browser STT support:** Default voice recognition uses the Web Speech API (`hi-IN`), which works in Chrome and Edge on `localhost` or HTTPS. Firefox and Safari fall back to typed input or optional server STT.
+- **Offline fallback parser:** When no LLM API key is configured, the rule-based parser handles standard narration patterns and the 5 built-in samples, but can miss long, rambling, or heavily dialectal sentences.
+- **Ephemeral storage:** SQLite data auto-deletes after `RETENTION_HOURS` (default 24 h) and is not intended for long-term archival or multi-operator accounts.
+- **Legal review required:** The rules table and Hindi affidavit template are a hackathon prototype and must be reviewed by a lawyer before any real-world CSC pilot.
+
 ## License
 
 MIT (placeholder, change as needed).

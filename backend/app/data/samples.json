@@ -16,5 +16,17 @@
     "speaker": "beta_beti",
     "deceased": "Shivnath",
     "text": "Pitaji Shivnath guzar gaye. Maa hain, Kamla. Hum teen bhai-behen hain, main Anil, chhota Sunil, aur behen Rekha jiski shaadi Lucknow mein hui."
+  },
+  {
+    "id": "s4",
+    "speaker": "beta_beti",
+    "deceased": "Mohan",
+    "text": "Mere pitaji Mohan guzar gaye. Maa Sita hain, dadi abhi hain. Do bhai, main Rajesh aur chhota Deepak, aur ek behen Sunita hai."
+  },
+  {
+    "id": "s5",
+    "speaker": "patni",
+    "deceased": "Kishan",
+    "text": "Mere pati Kishan guzar gaye. Bada beta Ramesh pehle hi guzar gaya, uske ek pota Arun aur ek poti Neha hain. Chhota beta Vijay hai."
   }
 ]

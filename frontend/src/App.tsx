@@ -25,6 +25,9 @@ const DocumentsScreen = lazy(() =>
     default: m.DocumentsScreen,
   }))
 );
+const DemoScreen = lazy(() =>
+  import("./screens/DemoScreen").then((m) => ({ default: m.DemoScreen }))
+);
 
 function WelcomeWithNav() {
   const navigate = useNavigate();
@@ -49,6 +52,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<WelcomeWithNav />} />
           <Route path="/setup" element={<SetupScreen />} />
+          <Route path="/demo" element={<DemoScreen />} />
           <Route path="/case/:id" element={<CaseScreen />} />
           <Route path="/case/:id/documents" element={<DocumentsScreen />} />
           <Route path="*" element={<WelcomeWithNav />} />
