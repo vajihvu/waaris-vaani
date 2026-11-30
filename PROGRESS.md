@@ -12,7 +12,7 @@
 | 5 | Frontend voice flow | ✅ Done | lint, vitest (8/8), tsc + vite build (76.29 kB gzip) passing |
 | 6 | Documents, escalation, security | ✅ Done | 83 backend + 8 frontend tests passing, security headers, rate limiter, zero-PII logs; tagged v0.1-demo-ready |
 | 7 | LLM + server STT (optional) | ✅ Done | Anthropic/OpenAI/Whisper/Wispr adapters, retry+fallback, pseudonymise; 91 backend tests |
-| 8 | Polish, tests, CI | ⬜ Pending | |
+| 8 | Polish, tests, CI | ✅ Done | Lazy-loaded tree & docs, mobile CSS, Playwright e2e, CI, ruff/mypy/eslint/tsc clean |
 | 9 | Demo prep | ⬜ Pending | |
 
 ## Known issues

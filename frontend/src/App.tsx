@@ -11,11 +11,20 @@
  * backend API endpoints live under /api/cases/:id/*.
  */
 
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { CaseScreen } from "./screens/CaseScreen";
-import { DocumentsScreen } from "./screens/DocumentsScreen";
+import { hi } from "./i18n/hi";
 import { SetupScreen } from "./screens/SetupScreen";
 import { WelcomeScreen } from "./screens/WelcomeScreen";
+
+const CaseScreen = lazy(() =>
+  import("./screens/CaseScreen").then((m) => ({ default: m.CaseScreen }))
+);
+const DocumentsScreen = lazy(() =>
+  import("./screens/DocumentsScreen").then((m) => ({
+    default: m.DocumentsScreen,
+  }))
+);
 
 function WelcomeWithNav() {
   const navigate = useNavigate();
@@ -30,13 +39,21 @@ function WelcomeWithNav() {
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<WelcomeWithNav />} />
-        <Route path="/setup" element={<SetupScreen />} />
-        <Route path="/case/:id" element={<CaseScreen />} />
-        <Route path="/case/:id/documents" element={<DocumentsScreen />} />
-        <Route path="*" element={<WelcomeWithNav />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <main style={{ maxWidth: "420px", margin: "40px auto", padding: "16px", textAlign: "center" }}>
+            <p>{hi.mic_processing}</p>
+          </main>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<WelcomeWithNav />} />
+          <Route path="/setup" element={<SetupScreen />} />
+          <Route path="/case/:id" element={<CaseScreen />} />
+          <Route path="/case/:id/documents" element={<DocumentsScreen />} />
+          <Route path="*" element={<WelcomeWithNav />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

@@ -100,9 +100,9 @@ async def post_correction(
     from app.models import PersonRow
 
     for dp in updated_domain:
-        row = local_to_row.get(dp.local_id)
-        if row is None:
-            row = PersonRow(
+        existing_row: PersonRow | None = local_to_row.get(dp.local_id)
+        if existing_row is None:
+            new_row = PersonRow(
                 case_id=case.id,
                 local_id=dp.local_id,
                 name=dp.name,
@@ -113,17 +113,17 @@ async def post_correction(
                 age_order=dp.age_order,
                 confidence=dp.confidence,
             )
-            db.add(row)
+            db.add(new_row)
             db.flush()
-            case.persons.append(row)
-            local_to_row[dp.local_id] = row
+            case.persons.append(new_row)
+            local_to_row[dp.local_id] = new_row
         else:
-            row.name = dp.name
-            row.relation_to_deceased = dp.relation_to_deceased
-            row.alive = dp.alive
-            row.marital_status = dp.marital_status
-            row.residence = dp.residence
-            row.age_order = dp.age_order
+            existing_row.name = dp.name
+            existing_row.relation_to_deceased = dp.relation_to_deceased
+            existing_row.alive = dp.alive
+            existing_row.marital_status = dp.marital_status
+            existing_row.residence = dp.residence
+            existing_row.age_order = dp.age_order
 
     for dp in updated_domain:
         if dp.via_person_id and dp.via_person_id in local_to_row:

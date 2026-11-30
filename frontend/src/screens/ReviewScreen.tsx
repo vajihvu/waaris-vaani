@@ -2,13 +2,16 @@
  * ReviewScreen — family tree + read-back player + correction + questions + confirm (FRONTEND.md §2).
  */
 
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CaseState, TranscriptSource } from "../api/client";
 import { ApiError } from "../api/client";
 import { BannerNotice } from "../components/BannerNotice";
-import { FamilyTree } from "../components/FamilyTree";
 import { OperatorTypeBox } from "../components/OperatorTypeBox";
+
+const FamilyTree = lazy(() =>
+  import("../components/FamilyTree").then((m) => ({ default: m.FamilyTree }))
+);
 import { QuestionCard } from "../components/QuestionCard";
 import { ReadbackPlayer } from "../components/ReadbackPlayer";
 import {
@@ -115,11 +118,13 @@ export function ReviewScreen({ caseState }: Props) {
     >
       <h1 style={{ fontSize: "1.55rem", color: "#1d4ed8" }}>{hi.review_title}</h1>
 
-      <FamilyTree
-        nodes={caseState.tree.nodes}
-        edges={caseState.tree.edges}
-        persons={caseState.persons}
-      />
+      <Suspense fallback={<p>{hi.mic_processing}</p>}>
+        <FamilyTree
+          nodes={caseState.tree.nodes}
+          edges={caseState.tree.edges}
+          persons={caseState.persons}
+        />
+      </Suspense>
 
       <ReadbackPlayer sentences={caseState.readback.sentences_hi} />
 

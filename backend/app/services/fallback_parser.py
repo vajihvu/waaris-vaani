@@ -504,9 +504,9 @@ def extract_fallback(
 
         if count > 1:
             for idx in range(count):
-                pname = names[idx] if idx < len(names) else None
+                opt_name: str | None = names[idx] if idx < len(names) else None
                 _add_person(
-                    name=pname,
+                    name=opt_name,
                     rel=rel,
                     alive=effective_alive,
                     via=via_id,
@@ -518,9 +518,9 @@ def extract_fallback(
         else:
             # What if there are multiple names with count=1? e.g. "Suresh aur Mahesh"
             if len(names) > 1:
-                for pname in names:
+                for p_item in names:
                     _add_person(
-                        name=pname,
+                        name=p_item,
                         rel=rel,
                         alive=effective_alive,
                         via=via_id,
@@ -530,9 +530,9 @@ def extract_fallback(
                         source_span=clause,
                     )
             else:
-                pname = names[0] if names else None
+                single_name: str | None = names[0] if names else None
                 _add_person(
-                    name=pname,
+                    name=single_name,
                     rel=rel,
                     alive=effective_alive,
                     via=via_id,

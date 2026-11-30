@@ -40,8 +40,9 @@ export function FamilyTree({ nodes, edges, persons }: Props) {
 
   return (
     <section aria-label="परिवार का वृक्ष">
-      {/* SVG view (scrollable horizontally on narrow screens) */}
+      {/* SVG view (hidden below 400px width; vertical list below serves narrow screens) */}
       <div
+        className="tree-svg-wrap"
         style={{
           overflowX: "auto",
           background: "#f9fafb",

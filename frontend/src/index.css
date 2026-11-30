@@ -153,6 +153,13 @@ a {
   }
 }
 
+/* ---- Responsive tree (FRONTEND.md §6: vertical list below 400px) ---- */
+@media (max-width: 400px) {
+  .tree-svg-wrap {
+    display: none;
+  }
+}
+
 /* ---- Print styles (heir documents) ---- */
 @media print {
   .no-print {
