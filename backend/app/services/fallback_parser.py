@@ -135,6 +135,7 @@ class _Group:
         self.age_hint: str | None = None
         self.age_applied = False
         self.owner: Person | None = None  # for generic "bachche"
+        self.generic = False         # generic "bachche" group, may be replaced by specifics
 
 
 _OPPOSITE = {"elder": "younger", "younger": "elder"}

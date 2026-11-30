@@ -76,11 +76,14 @@ async def get_heirs(
         shares_block = {"enabled": False, "reason": "flagged persons present"}
     else:
         raw_shares = indicative_shares(domain_persons)
-        shares_block = {
-            "enabled": True,
-            "reason": "indicative only",
-            "shares": {k: str(v) for k, v in raw_shares.items()},
-        }
+        if raw_shares is None:
+            shares_block = {"enabled": False, "reason": "shares cannot be shown safely"}
+        else:
+            shares_block = {
+                "enabled": True,
+                "reason": "indicative only",
+                "shares": {k: str(v) for k, v in raw_shares.items()},
+            }
 
     return {
         "class_i": class_i,
