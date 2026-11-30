@@ -1,0 +1,20 @@
+[
+  {
+    "id": "s1",
+    "speaker": "patni",
+    "deceased": "Ramlal",
+    "text": "Mere pati Ramlal ji guzar gaye. Do bete, Suresh aur Mahesh, ek beti Geeta, uski shaadi Kanpur mein hui. Saas abhi hain."
+  },
+  {
+    "id": "s2",
+    "speaker": "patni",
+    "deceased": "Harprasad",
+    "text": "Pati Harprasad nahi rahe. Bada beta Dinesh pehle hi guzar gaya, uske do bachche hain, ek pota ek poti. Chhota beta Rakesh hai. Sasur nahi hain, saas hain."
+  },
+  {
+    "id": "s3",
+    "speaker": "beta_beti",
+    "deceased": "Shivnath",
+    "text": "Pitaji Shivnath guzar gaye. Maa hain, Kamla. Hum teen bhai-behen hain, main Anil, chhota Sunil, aur behen Rekha jiski shaadi Lucknow mein hui."
+  }
+]

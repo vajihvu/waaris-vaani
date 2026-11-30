@@ -1,0 +1,32 @@
+# Git history — not needed in image
+.git
+.gitignore
+
+# Secrets
+.env
+
+# Dev artefacts
+node_modules
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local data — Docker volume handles persistence
+/data/
+backend/data/
+
+# Frontend build output (we build inside Docker)
+frontend/dist
+
+# Markdown docs — not served by the app
+*.md
+!README.md
+
+# Editor
+.vscode
+.idea
+.DS_Store

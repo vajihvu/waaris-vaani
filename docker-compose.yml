@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    container_name: waaris-vaani
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: "sqlite:////app/data/waaris.db"
+      LLM_PROVIDER: "${LLM_PROVIDER:-none}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-claude-haiku-4-5}"
+      LLM_TIMEOUT_S: "${LLM_TIMEOUT_S:-15}"
+      STT_PROVIDER: "${STT_PROVIDER:-none}"
+      STT_API_KEY: "${STT_API_KEY:-}"
+      RETENTION_HOURS: "${RETENTION_HOURS:-24}"
+      PSEUDONYMISE_NAMES: "${PSEUDONYMISE_NAMES:-false}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-30}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+    volumes:
+      - waaris_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:3000/api/health')",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  waaris_data:

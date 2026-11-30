@@ -1,0 +1,24 @@
+# Waaris Vaani — Progress
+
+## Phase list
+
+| Phase | Title | Status | Notes |
+|---|---|---|---|
+| 0 | Read and plan | ✅ Done | Plan produced, approved |
+| 1 | Skeleton + Docker | ✅ Done | Built & verified locally (frontend + uvicorn on :3000); Docker daemon not running on host |
+| 2 | Domain core (rules, glossary, numbers) | ⬜ Pending | |
+| 3 | Fallback parser, read-back, tree | ⬜ Pending | |
+| 4 | Database and API | ⬜ Pending | |
+| 5 | Frontend voice flow | ⬜ Pending | |
+| 6 | Documents, escalation, security | ⬜ Pending | |
+| 7 | LLM + server STT (optional) | ⬜ Pending | |
+| 8 | Polish, tests, CI | ⬜ Pending | |
+| 9 | Demo prep | ⬜ Pending | |
+
+## Known issues
+
+- None yet.
+
+## Decisions pending approval
+
+- See Phase 0 plan in conversation for contradiction resolutions.
