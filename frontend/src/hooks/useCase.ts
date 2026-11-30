@@ -112,3 +112,27 @@ export function useDeleteCase() {
     },
   });
 }
+
+export function useHeirs(caseId: string | undefined) {
+  return useQuery({
+    queryKey: ["heirs", caseId],
+    queryFn: () => api.getHeirs(caseId!),
+    enabled: Boolean(caseId),
+  });
+}
+
+export function useChecklist(caseId: string | undefined) {
+  return useQuery({
+    queryKey: ["checklist", caseId],
+    queryFn: () => api.getChecklist(caseId!),
+    enabled: Boolean(caseId),
+  });
+}
+
+export function useAffidavit(caseId: string | undefined) {
+  return useQuery({
+    queryKey: ["affidavit", caseId],
+    queryFn: () => api.getAffidavit(caseId!, "json"),
+    enabled: Boolean(caseId),
+  });
+}

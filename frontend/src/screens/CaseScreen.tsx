@@ -6,8 +6,9 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { BannerNotice } from "../components/BannerNotice";
-import { useCase, useDeleteCase } from "../hooks/useCase";
+import { useCase } from "../hooks/useCase";
 import { hi } from "../i18n/hi";
+import { EscalationScreen } from "./EscalationScreen";
 import { NarrateScreen } from "./NarrateScreen";
 import { ReviewScreen } from "./ReviewScreen";
 
@@ -15,7 +16,6 @@ export function CaseScreen() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: caseState, isLoading, isError } = useCase(id);
-  const deleteCase = useDeleteCase();
 
   useEffect(() => {
     if (id) {
@@ -56,33 +56,7 @@ export function CaseScreen() {
   }
 
   if (caseState.status === "ESCALATED") {
-    return (
-      <main style={{ maxWidth: "480px", margin: "28px auto", padding: "16px" }}>
-        <BannerNotice kind="verify" text={`${hi.escalation_title}: ${hi.escalation_body}`} />
-        <p style={{ marginBottom: "14px", color: "#374151" }}>
-          कारण: {caseState.flags.join(", ")}
-        </p>
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            style={{ background: "#1d4ed8", color: "#ffffff", padding: "12px" }}
-          >
-            🖨 {hi.escalation_print}
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              await deleteCase.mutateAsync(caseState.id);
-              navigate("/");
-            }}
-            style={{ background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca", padding: "12px" }}
-          >
-            🗑 {hi.docs_delete}
-          </button>
-        </div>
-      </main>
-    );
+    return <EscalationScreen caseState={caseState} />;
   }
 
   if (caseState.status === "CREATED" || caseState.status === "NARRATING") {

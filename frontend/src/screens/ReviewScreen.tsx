@@ -34,10 +34,12 @@ export function ReviewScreen({ caseState }: Props) {
   const deleteCase = useDeleteCase();
 
   const [showCorrectBox, setShowCorrectBox] = useState(false);
+  const [ackFlagged, setAckFlagged] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clarificationText, setClarificationText] = useState<string | null>(null);
 
   const openQuestion = caseState.questions[0] ?? null;
+  const hasUnackedFlagged = caseState.persons.some((p) => p.flagged && !p.operator_ack);
 
   async function handleCorrection(text: string, source: TranscriptSource = "typed") {
     setErrorMsg(null);
@@ -77,7 +79,7 @@ export function ReviewScreen({ caseState }: Props) {
     setErrorMsg(null);
     stopSpeaking();
     try {
-      await confirmCase.mutateAsync({ operator_ack_flagged: true });
+      await confirmCase.mutateAsync({ operator_ack_flagged: ackFlagged || !hasUnackedFlagged });
       navigate(`/case/${caseState.id}/documents`);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message_hi : hi.network_error);
@@ -132,6 +134,30 @@ export function ReviewScreen({ caseState }: Props) {
       {clarificationText && <BannerNotice kind="demo" text={clarificationText} />}
       {errorMsg && <BannerNotice kind="verify" text={errorMsg} />}
 
+      {hasUnackedFlagged && (
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            background: "#fef3c7",
+            border: "1px solid #f59e0b",
+            borderRadius: "8px",
+            padding: "10px 12px",
+            fontSize: "0.95rem",
+            cursor: "pointer",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={ackFlagged}
+            onChange={(e) => setAckFlagged(e.target.checked)}
+            style={{ width: "20px", height: "20px", flexShrink: 0 }}
+          />
+          <span>ऑपरेटर: मैंने चिह्नित व्यक्तियों की जाँच कर ली है।</span>
+        </label>
+      )}
+
       {/* Confirmation prompt + 2 big buttons */}
       <p style={{ fontSize: "1.1rem", fontWeight: 600, marginTop: "6px" }}>
         {hi.ask_correct}
@@ -155,7 +181,11 @@ export function ReviewScreen({ caseState }: Props) {
         </button>
         <button
           type="button"
-          disabled={confirmCase.isPending || Boolean(openQuestion)}
+          disabled={
+            confirmCase.isPending ||
+            Boolean(openQuestion) ||
+            (hasUnackedFlagged && !ackFlagged)
+          }
           onClick={() => void handleConfirm()}
           style={{
             background: "#16a34a",

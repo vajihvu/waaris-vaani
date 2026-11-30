@@ -8,6 +8,7 @@ React index.html.
 
 import asyncio
 import pathlib
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
@@ -25,12 +26,25 @@ from app.routes import documents as documents_router
 from app.routes import health as health_router
 from app.routes import transcripts as transcripts_router
 from app.schemas import AppError
+from app.security import log_request, rate_limiter
 from app.services.cleanup import cleanup_loop
 
 # Path resolution — works both in Docker (/app/static) and local dev (absent)
 _HERE = pathlib.Path(__file__).parent          # /app/app  (or backend/app)
 _STATIC_DIR = _HERE.parent / "static"          # /app/static (or backend/static)
 _DATA_DIR = _HERE / "data"                     # /app/app/data (or backend/app/data)
+
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 @asynccontextmanager
@@ -50,6 +64,17 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             pass
 
 
+def _rate_bucket(method: str, path: str) -> tuple[str, int] | None:
+    """Return (bucket_name, limit_per_min) per API_SPEC.md §6, or None if exempt."""
+    if not path.startswith("/api") or path == "/api/health":
+        return None
+    if method == "POST" and path == "/api/cases":
+        return ("create_case", 10)
+    if method == "POST":
+        return ("write", settings.rate_limit_per_min)
+    return ("read", 120)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Waaris Vaani API",
@@ -58,18 +83,53 @@ def create_app() -> FastAPI:
             "Voice-first legal-heir preparation for Hindu succession (male deceased, no will)."
         ),
         lifespan=_lifespan,
-        # Keep API docs reachable under /api so they don't clash with the SPA
         docs_url="/api/docs",
         redoc_url="/api/redoc",
         openapi_url="/api/openapi.json",
     )
 
-    # ---- X-Request-ID middleware ----
+    # ---- Request ID, rate limit, security headers, PII-free JSON log ----
     @app.middleware("http")
-    async def _request_id_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+    async def _security_and_logging_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
         req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        start = time.perf_counter()
+
+        client_ip = request.client.host if request.client else "unknown"
+        bucket = _rate_bucket(request.method, request.url.path)
+        if bucket is not None:
+            b_name, b_limit = bucket
+            allowed, retry_after = rate_limiter.allow(client_ip, b_name, b_limit)
+            if not allowed:
+                resp = JSONResponse(
+                    status_code=429,
+                    content={
+                        "error": {
+                            "code": "RATE_LIMITED",
+                            "message_hi": "बहुत अधिक अनुरोध हो गए। थोड़ी देर बाद कोशिश करें।",
+                            "message_en": "Too many requests. Please try again shortly.",
+                        }
+                    },
+                    headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+                )
+                return resp
+
         response = await call_next(request)
+        latency_ms = int((time.perf_counter() - start) * 1000)
+
         response.headers["X-Request-ID"] = req_id
+        response.headers["Content-Security-Policy"] = _CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Permissions-Policy"] = "microphone=(self)"
+
+        log_request(
+            request_id=req_id,
+            method=request.method,
+            route=request.url.path,
+            status_code=response.status_code,
+            latency_ms=latency_ms,
+        )
         return response
 
     # ---- Structured error handler ----
