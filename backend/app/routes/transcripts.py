@@ -24,10 +24,14 @@ from app.services.extraction import (
     utcnow_iso,
 )
 from app.services.fallback_parser import AudioUnclear
+from app.services.providers.base import ProviderUnavailable
+from app.services.stt_server import transcribe_audio_bytes
 
 router = APIRouter(prefix="/cases", tags=["narration"])
 
 MAX_TRANSCRIPT_CHARS = 4000
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+_ALLOWED_AUDIO_TYPES = {"audio/webm", "audio/wav", "audio/mp4", "audio/mpeg", "audio/ogg"}
 
 
 @router.post("/{case_id}/transcripts", response_model=TranscriptResponseOut)
@@ -121,7 +125,6 @@ async def post_audio(
     db: Session = Depends(get_db),
 ) -> TranscriptResponseOut:
     _ = get_case_or_404(case_id, db)
-    _ = file
     if not settings.stt_server_enabled:
         raise AppError(
             501,
@@ -129,9 +132,47 @@ async def post_audio(
             "सर्वर पर आवाज़ पहचान सेट नहीं है।",
             "Server speech-to-text key not set.",
         )
-    raise AppError(
-        501,
-        "STT_UNAVAILABLE",
-        "सर्वर पर आवाज़ पहचान अभी उपलब्ध नहीं है।",
-        "Server speech-to-text is not yet enabled.",
+
+    content_type = file.content_type or "audio/webm"
+    if content_type not in _ALLOWED_AUDIO_TYPES:
+        raise AppError(
+            400,
+            "VALIDATION_ERROR",
+            "केवल ऑडियो फ़ाइल (webm, wav, mp4) भेजें।",
+            "Unsupported audio format.",
+        )
+
+    audio_bytes = await file.read()
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise AppError(
+            413,
+            "TEXT_TOO_LONG",
+            "ऑडियो फ़ाइल 10 MB से बड़ी है।",
+            "Audio file exceeds 10 MB limit.",
+        )
+
+    try:
+        text = await transcribe_audio_bytes(
+            audio_bytes, file.filename or "audio.webm", content_type
+        )
+    except ProviderUnavailable as exc:
+        raise AppError(
+            501,
+            "STT_UNAVAILABLE",
+            "सर्वर पर आवाज़ पहचान सेट नहीं है।",
+            str(exc),
+        ) from exc
+    except Exception as exc:
+        bump_metric("stt_failures")
+        raise AppError(
+            502,
+            "STT_UNAVAILABLE",
+            "सर्वर पर आवाज़ पहचान में समस्या आई। कृपया टाइप करें।",
+            "Server speech-to-text failed.",
+        ) from exc
+
+    return await post_transcript(
+        case_id,
+        PostTranscriptRequest(text=text, source="server_stt", stt_confidence=0.9),
+        db,
     )

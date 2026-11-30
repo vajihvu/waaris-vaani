@@ -7,12 +7,16 @@ Pipeline:
 
 from __future__ import annotations
 
+import json
+import pathlib
 import time
 from datetime import datetime, timezone
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import Case, PersonRow, QuestionRow
 from app.schemas import (
     CaseStateOut,
@@ -25,12 +29,17 @@ from app.schemas import (
 )
 from app.services.domain import Person
 from app.services.fallback_parser import extract_fallback
-from app.services.glossary import relation_label_hi
+from app.services.glossary import GLOSSARY, relation_label_hi
+from app.services.providers.anthropic import AnthropicProvider
 from app.services.providers.base import LLMProvider, ProviderUnavailable
 from app.services.providers.none import NoneProvider
+from app.services.providers.openai import OpenAIProvider
+from app.services.pseudonymise import depseudonymise_dict, pseudonymise_text
 from app.services.readback import generate_readback
 from app.services.rules import classify
 from app.services.tree import build_tree
+
+_PROMPTS_DIR = pathlib.Path(__file__).parent.parent / "prompts"
 
 _ESCALATION_MESSAGES_HI: dict[str, str] = {
     "adopted": "इस मामले में वकील या ऑपरेटर से सलाह लीजिए।",
@@ -73,8 +82,33 @@ def escalation_message_hi(flags: list[str]) -> str:
 
 
 def get_llm_provider() -> LLMProvider:
-    """Return the configured LLM provider (Phase 7 adds anthropic/openai)."""
+    """Return the configured LLM provider, or NoneProvider when no key is set."""
+    if not settings.llm_enabled:
+        return NoneProvider()
+    if settings.llm_provider == "anthropic":
+        return AnthropicProvider(settings.anthropic_api_key, settings.llm_model)
+    if settings.llm_provider == "openai":
+        model = (
+            settings.llm_model
+            if not settings.llm_model.startswith("claude")
+            else "gpt-4o-mini"
+        )
+        return OpenAIProvider(settings.openai_api_key, model)
     return NoneProvider()
+
+
+def _load_extract_prompt(
+    speaker_relation: str,
+    deceased_name: str | None,
+    transcript: str,
+) -> str:
+    template = (_PROMPTS_DIR / "extract.md").read_text(encoding="utf-8")
+    return (
+        template.replace("{speaker_relation}", speaker_relation)
+        .replace("{deceased_name}", deceased_name or "मृतक")
+        .replace("{glossary_json}", json.dumps(list(GLOSSARY.keys())[:40], ensure_ascii=False))
+        .replace("{transcript}", transcript)
+    )
 
 
 async def run_extraction(
@@ -83,22 +117,48 @@ async def run_extraction(
     deceased_name: str | None,
 ) -> tuple[LLMExtractionOutput, str, bool, int]:
     """
-    Run extraction via configured LLM provider, falling back to offline parser.
+    Run extraction via configured LLM provider, retrying once on invalid JSON/schema,
+    then falling back to offline parser on error or timeout.
     Returns (validated_output, provider_used, retried, latency_ms).
     """
     start = time.perf_counter()
     provider = get_llm_provider()
     retried = False
 
+    masked_text = transcript
+    name_map: dict[str, str] = {}
+    if settings.pseudonymise_names and settings.llm_enabled:
+        masked_text, name_map = pseudonymise_text(transcript)
+
+    prompt = _load_extract_prompt(speaker_relation, deceased_name, masked_text)
+    schema = LLMExtractionOutput.model_json_schema()
+
     try:
         raw = await provider.complete_json(
-            system="",
-            user=transcript,
-            schema={},
-            timeout_s=15,
+            system="Return valid JSON only.",
+            user=prompt,
+            schema=schema,
+            timeout_s=settings.llm_timeout_s,
         )
-        validated = LLMExtractionOutput.model_validate(raw)
-        provider_used = "llm"
+        try:
+            if name_map:
+                raw = depseudonymise_dict(raw, name_map)
+            validated = LLMExtractionOutput.model_validate(raw)
+            provider_used = "llm"
+        except (ValidationError, json.JSONDecodeError, TypeError) as val_err:
+            # Retry once with the validation error (NFR-R3, AI_VOICE_DESIGN.md §7)
+            retried = True
+            retry_prompt = f"{prompt}\n\nPrevious output failed validation: {val_err}. Fix JSON."
+            raw2 = await provider.complete_json(
+                system="Return valid JSON only.",
+                user=retry_prompt,
+                schema=schema,
+                timeout_s=settings.llm_timeout_s,
+            )
+            if name_map:
+                raw2 = depseudonymise_dict(raw2, name_map)
+            validated = LLMExtractionOutput.model_validate(raw2)
+            provider_used = "llm"
     except (ProviderUnavailable, Exception):
         raw_fb = extract_fallback(transcript, speaker_relation, deceased_name)
         validated = LLMExtractionOutput.model_validate(raw_fb)

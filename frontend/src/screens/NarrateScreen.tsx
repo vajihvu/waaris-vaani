@@ -3,8 +3,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CaseState, SampleItem, TranscriptSource } from "../api/client";
-import { ApiError } from "../api/client";
+import { api, ApiError, type CaseState, type SampleItem, type TranscriptSource } from "../api/client";
 import { BannerNotice } from "../components/BannerNotice";
 import { LiveTranscript } from "../components/LiveTranscript";
 import { MicButton } from "../components/MicButton";
@@ -143,6 +142,7 @@ export function NarrateScreen({ caseState }: Props) {
       }}
     >
       {config?.demo_mode && <BannerNotice kind="demo" />}
+      {config?.llm_enabled && <BannerNotice kind="llm_active" />}
 
       <h1 style={{ fontSize: "1.55rem", color: "#1d4ed8" }}>{hi.narrate_title}</h1>
       <p style={{ fontSize: "1rem", color: "#374151" }}>{hi.narrate_hint}</p>
@@ -197,6 +197,46 @@ export function NarrateScreen({ caseState }: Props) {
         disabled={postTranscript.isPending}
         onSubmit={(t) => void submitText(t, "typed")}
       />
+
+      {/* Server STT audio upload (shown ONLY when /api/config says stt_server_enabled) */}
+      {config?.stt_server_enabled && (
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "8px",
+            padding: "10px 14px",
+            minHeight: "48px",
+            background: "#f0f9ff",
+            color: "#0c4a6e",
+            border: "1px solid #bae6fd",
+            borderRadius: "8px",
+            cursor: "pointer",
+            fontWeight: 600,
+            fontSize: "0.95rem",
+          }}
+        >
+          <span>📁 ऑडियो फ़ाइल अपलोड करें (सर्वर STT)</span>
+          <input
+            type="file"
+            accept="audio/webm,audio/wav,audio/mp4"
+            style={{ display: "none" }}
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              setVoiceState("Processing");
+              setError(null);
+              try {
+                await api.postAudio(caseState.id, f);
+                window.location.reload();
+              } catch (err) {
+                setError(err instanceof ApiError ? err.message_hi : hi.server_error);
+              }
+            }}
+          />
+        </label>
+      )}
 
       {/* One-tap sample picker */}
       <SamplePicker
