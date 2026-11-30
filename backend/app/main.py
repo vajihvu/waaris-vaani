@@ -35,7 +35,9 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Waaris Vaani API",
         version="0.1.0",
-        description="Voice-first legal-heir preparation for Hindu succession (male deceased, no will).",
+        description=(
+            "Voice-first legal-heir preparation for Hindu succession (male deceased, no will)."
+        ),
         lifespan=_lifespan,
         # Keep API docs reachable under /api so they don't clash with the SPA
         docs_url="/api/docs",

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 0 | Read and plan | ✅ Done | Plan produced, approved |
 | 1 | Skeleton + Docker | ✅ Done | Built & verified locally (frontend + uvicorn on :3000); Docker daemon not running on host |
-| 2 | Domain core (rules, glossary, numbers) | ⬜ Pending | |
+| 2 | Domain core (rules, glossary, numbers) | ✅ Done | 61 unit tests passing, ruff clean |
 | 3 | Fallback parser, read-back, tree | ⬜ Pending | |
 | 4 | Database and API | ⬜ Pending | |
 | 5 | Frontend voice flow | ⬜ Pending | |
