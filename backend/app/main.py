@@ -16,7 +16,6 @@ from typing import AsyncGenerator
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.db import init_db
@@ -28,6 +27,7 @@ from app.routes import transcripts as transcripts_router
 from app.schemas import AppError
 from app.security import log_request, rate_limiter
 from app.services.cleanup import cleanup_loop
+from app.spa import SPAStaticFiles
 
 # Path resolution — works both in Docker (/app/static) and local dev (absent)
 _HERE = pathlib.Path(__file__).parent          # /app/app  (or backend/app)
@@ -167,10 +167,12 @@ def create_app() -> FastAPI:
     app.include_router(documents_router.router, prefix="/api")
 
     # ---- Static files (React SPA) — mounted LAST as a catch-all ----
+    # SPAStaticFiles serves index.html for client-side routes (/demo, /case/<id>)
+    # so refreshes and direct links work; /api/* and missing files stay 404.
     if _STATIC_DIR.exists():
         app.mount(
             "/",
-            StaticFiles(directory=str(_STATIC_DIR), html=True),
+            SPAStaticFiles(directory=str(_STATIC_DIR), html=True),
             name="static",
         )
 

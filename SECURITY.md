@@ -48,7 +48,7 @@ The product handles family and property information about real people, so privac
 | Area | Control |
 |---|---|
 | Input validation | Pydantic models, max lengths, enum checks, UUID format check for IDs |
-| Rate limiting | `slowapi` or a small in-memory limiter; limits listed in `API_SPEC.md` |
+| Rate limiting | Small in-memory limiter (`backend/app/security.py`); limits listed in `API_SPEC.md` |
 | CORS | Same-origin by default; `ALLOWED_ORIGINS` env for a separate frontend host |
 | Headers | `Content-Security-Policy` (self, no inline scripts), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy: microphone=(self)` |
 | HTTPS | Terminate TLS at the host or reverse proxy for any public deployment; HSTS there |

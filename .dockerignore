@@ -3,17 +3,18 @@
 .gitignore
 
 # Secrets
-.env
+**/.env
 
-# Dev artefacts
-node_modules
+# Dev artefacts (** so nested copies like frontend/node_modules are excluded too;
+# a bare "node_modules" only matches the repo root)
+**/node_modules
 **/__pycache__
 **/*.pyc
-.venv
-venv
-.pytest_cache
-.mypy_cache
-.ruff_cache
+**/.venv
+**/venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
 
 # Local data — Docker volume handles persistence
 /data/

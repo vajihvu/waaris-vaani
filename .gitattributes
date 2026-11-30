@@ -1,0 +1,8 @@
+# Keep line endings stable across Windows / macOS / Linux checkouts.
+# Shell scripts and the Dockerfile break if they gain CRLF line endings.
+* text=auto eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
