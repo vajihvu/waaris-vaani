@@ -8,7 +8,7 @@
 | 1 | Skeleton + Docker | ✅ Done | Built & verified locally (frontend + uvicorn on :3000); Docker daemon not running on host |
 | 2 | Domain core (rules, glossary, numbers) | ✅ Done | 61 unit tests passing, ruff clean |
 | 3 | Fallback parser, read-back, tree | ✅ Done | 73 tests passing, 100% golden accuracy on g01–g14, ruff clean |
-| 4 | Database and API | ⬜ Pending | |
+| 4 | Database and API | ✅ Done | 80 tests passing, ruff clean, end-to-end HTTP flow verified |
 | 5 | Frontend voice flow | ⬜ Pending | |
 | 6 | Documents, escalation, security | ⬜ Pending | |
 | 7 | LLM + server STT (optional) | ⬜ Pending | |

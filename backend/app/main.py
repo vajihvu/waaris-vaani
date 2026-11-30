@@ -6,16 +6,26 @@ IMPORTANT: API routers are registered BEFORE the static-file mount so that
 React index.html.
 """
 
+import asyncio
 import pathlib
+import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
+from app.db import init_db
+from app.routes import cases as cases_router
+from app.routes import corrections as corrections_router
+from app.routes import documents as documents_router
 from app.routes import health as health_router
+from app.routes import transcripts as transcripts_router
+from app.schemas import AppError
+from app.services.cleanup import cleanup_loop
 
 # Path resolution — works both in Docker (/app/static) and local dev (absent)
 _HERE = pathlib.Path(__file__).parent          # /app/app  (or backend/app)
@@ -25,10 +35,19 @@ _DATA_DIR = _HERE / "data"                     # /app/app/data (or backend/app/d
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Startup: ensure the SQLite data directory exists."""
+    """Startup: ensure data directory + SQLite schema exist, start TTL cleanup."""
     pathlib.Path("data").mkdir(exist_ok=True)
     _DATA_DIR.mkdir(parents=True, exist_ok=True)
-    yield
+    init_db()
+    cleanup_task = asyncio.create_task(cleanup_loop())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
 
 
 def create_app() -> FastAPI:
@@ -45,9 +64,29 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
     )
 
+    # ---- X-Request-ID middleware ----
+    @app.middleware("http")
+    async def _request_id_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        return response
+
+    # ---- Structured error handler ----
+    @app.exception_handler(AppError)
+    async def _app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message_hi": exc.message_hi,
+                    "message_en": exc.message_en,
+                }
+            },
+        )
+
     # ---- CORS ----
-    # In production the same container serves both API and frontend, so CORS
-    # is only needed for local dev (Vite on :5173 → FastAPI on :8000).
     dev_origins = ["http://localhost:5173", "http://localhost:3000"]
     extra_origins = [
         o.strip() for o in settings.allowed_origins.split(",") if o.strip()
@@ -62,10 +101,12 @@ def create_app() -> FastAPI:
 
     # ---- API routers (registered BEFORE the static mount) ----
     app.include_router(health_router.router, prefix="/api")
+    app.include_router(cases_router.router, prefix="/api")
+    app.include_router(transcripts_router.router, prefix="/api")
+    app.include_router(corrections_router.router, prefix="/api")
+    app.include_router(documents_router.router, prefix="/api")
 
     # ---- Static files (React SPA) — mounted LAST as a catch-all ----
-    # html=True means any path that doesn't match a file is served index.html,
-    # which is required for client-side routing.
     if _STATIC_DIR.exists():
         app.mount(
             "/",
