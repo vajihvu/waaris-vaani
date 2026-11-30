@@ -1,0 +1,14 @@
+{
+  "id": "g12_unknown_relation",
+  "speaker": "patni",
+  "deceased": "Prem",
+  "transcript": "Mere pati Prem guzar gaye. Mere bhatija Arjun bhi saath rehta hai aur ek beta Ravi hai.",
+  "expected": {
+    "persons": [
+      {"name": "Arjun", "relation": "other", "alive": true},
+      {"name": "Ravi", "relation": "son", "alive": true}
+    ],
+    "expect_question": true,
+    "flags": []
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "g09_adopted",
+  "speaker": "patni",
+  "deceased": "Shyam",
+  "transcript": "Mere pati Shyam guzar gaye. Ek beta Raju hai jo god liya hua hai.",
+  "expected": {
+    "persons": [
+      {"name": "Raju", "relation": "son", "alive": true}
+    ],
+    "flags": ["adopted"]
+  }
+}

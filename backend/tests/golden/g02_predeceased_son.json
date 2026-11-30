@@ -1,0 +1,17 @@
+{
+  "id": "g02_predeceased_son",
+  "speaker": "patni",
+  "deceased": "Harprasad",
+  "transcript": "Pati Harprasad nahi rahe. Bada beta Dinesh pehle hi guzar gaya, uske do bachche hain, ek pota ek poti. Chhota beta Rakesh hai. Sasur nahi hain, saas hain.",
+  "expected": {
+    "persons": [
+      {"name": "Dinesh", "relation": "son", "alive": false},
+      {"name": null, "relation": "grandson_via_son", "alive": true},
+      {"name": null, "relation": "granddaughter_via_son", "alive": true},
+      {"name": "Rakesh", "relation": "son", "alive": true},
+      {"name": null, "relation": "father", "alive": false},
+      {"name": null, "relation": "mother", "alive": true}
+    ],
+    "flags": []
+  }
+}

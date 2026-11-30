@@ -1,0 +1,12 @@
+{
+  "id": "g10_second_marriage",
+  "speaker": "patni",
+  "deceased": "Sohan",
+  "transcript": "Mere pati Sohan guzar gaye. Unki dusri shaadi hui thi, pehli patni se ek beta hai.",
+  "expected": {
+    "persons": [
+      {"name": null, "relation": "son", "alive": true}
+    ],
+    "flags": ["second_marriage"]
+  }
+}

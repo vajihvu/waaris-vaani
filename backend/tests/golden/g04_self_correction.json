@@ -1,0 +1,13 @@
+{
+  "id": "g04_self_correction",
+  "speaker": "patni",
+  "deceased": "Mohan",
+  "transcript": "Mere pati Mohan guzar gaye. Do bete, Suresh aur Mahesh. Mahesh chhota hai, nahi, Suresh chhota hai.",
+  "expected": {
+    "persons": [
+      {"name": "Suresh", "relation": "son", "alive": true, "age_order": "younger"},
+      {"name": "Mahesh", "relation": "son", "alive": true, "age_order": "elder"}
+    ],
+    "flags": []
+  }
+}

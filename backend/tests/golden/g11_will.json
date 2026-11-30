@@ -1,0 +1,12 @@
+{
+  "id": "g11_will",
+  "speaker": "patni",
+  "deceased": "Raghu",
+  "transcript": "Mere pati Raghu guzar gaye. Unhone ek vasiyat banwayi thi. Ek beta Manoj hai.",
+  "expected": {
+    "persons": [
+      {"name": "Manoj", "relation": "son", "alive": true}
+    ],
+    "flags": ["will"]
+  }
+}

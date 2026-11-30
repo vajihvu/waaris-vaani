@@ -1,0 +1,15 @@
+{
+  "id": "g01_basic",
+  "speaker": "patni",
+  "deceased": "Ramlal",
+  "transcript": "Mere pati Ramlal ji guzar gaye. Do bete, Suresh aur Mahesh, ek beti Geeta, uski shaadi Kanpur mein hui. Saas abhi hain.",
+  "expected": {
+    "persons": [
+      {"name": "Suresh", "relation": "son", "alive": true},
+      {"name": "Mahesh", "relation": "son", "alive": true},
+      {"name": "Geeta", "relation": "daughter", "alive": true, "marital_status": "married", "residence": "Kanpur"},
+      {"name": null, "relation": "mother", "alive": true}
+    ],
+    "flags": []
+  }
+}

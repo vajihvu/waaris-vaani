@@ -1,0 +1,13 @@
+{
+  "id": "g07_codemixed",
+  "speaker": "patni",
+  "deceased": "Ramesh",
+  "transcript": "Mere pati Ramesh guzar gaye, unka bank account aur pension hai. Ek beta Vijay hai aur ek beti Pooja hai.",
+  "expected": {
+    "persons": [
+      {"name": "Vijay", "relation": "son", "alive": true},
+      {"name": "Pooja", "relation": "daughter", "alive": true}
+    ],
+    "flags": []
+  }
+}

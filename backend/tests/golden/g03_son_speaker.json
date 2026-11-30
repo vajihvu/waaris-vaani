@@ -1,0 +1,15 @@
+{
+  "id": "g03_son_speaker",
+  "speaker": "beta_beti",
+  "deceased": "Shivnath",
+  "transcript": "Pitaji Shivnath guzar gaye. Maa hain, Kamla. Hum teen bhai-behen hain, main Anil, chhota Sunil, aur behen Rekha jiski shaadi Lucknow mein hui.",
+  "expected": {
+    "persons": [
+      {"name": "Kamla", "relation": "wife", "alive": true},
+      {"name": "Anil", "relation": "son", "alive": true},
+      {"name": "Sunil", "relation": "son", "alive": true},
+      {"name": "Rekha", "relation": "daughter", "alive": true, "marital_status": "married", "residence": "Lucknow"}
+    ],
+    "flags": []
+  }
+}

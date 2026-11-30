@@ -1,0 +1,15 @@
+{
+  "id": "g06_devanagari",
+  "speaker": "patni",
+  "deceased": "रामलाल",
+  "transcript": "मेरे पति रामलाल जी गुज़र गए। दो बेटे, सुरेश और महेश, एक बेटी गीता, उसकी शादी कानपुर में हुई। सास अभी हैं।",
+  "expected": {
+    "persons": [
+      {"name": "सुरेश", "relation": "son", "alive": true},
+      {"name": "महेश", "relation": "son", "alive": true},
+      {"name": "गीता", "relation": "daughter", "alive": true, "marital_status": "married"},
+      {"name": null, "relation": "mother", "alive": true}
+    ],
+    "flags": []
+  }
+}

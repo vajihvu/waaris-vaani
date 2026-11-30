@@ -1,0 +1,9 @@
+{
+  "id": "g14_short",
+  "speaker": "patni",
+  "deceased": "Ramlal",
+  "transcript": "Haan ji",
+  "expected": {
+    "expect_error": "AUDIO_UNCLEAR"
+  }
+}

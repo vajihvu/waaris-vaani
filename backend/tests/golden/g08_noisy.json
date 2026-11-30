@@ -1,0 +1,14 @@
+{
+  "id": "g08_noisy",
+  "speaker": "patni",
+  "deceased": "Babulal",
+  "transcript": "Pati Babulal nahi rahe. Ek lalla Vinod hai, ek ladki Sunita, saas abhi hain.",
+  "expected": {
+    "persons": [
+      {"name": "Vinod", "relation": "son", "alive": true},
+      {"name": "Sunita", "relation": "daughter", "alive": true},
+      {"name": null, "relation": "mother", "alive": true}
+    ],
+    "flags": []
+  }
+}

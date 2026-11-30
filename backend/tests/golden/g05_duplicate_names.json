@@ -1,0 +1,15 @@
+{
+  "id": "g05_duplicate_names",
+  "speaker": "patni",
+  "deceased": "Kishan",
+  "transcript": "Mere pati Kishan guzar gaye. Do bete, Suresh aur Suresh. Ek beti Meena hai.",
+  "expected": {
+    "persons": [
+      {"name": "Suresh", "relation": "son", "alive": true},
+      {"name": "Suresh", "relation": "son", "alive": true},
+      {"name": "Meena", "relation": "daughter", "alive": true}
+    ],
+    "expect_question": true,
+    "flags": []
+  }
+}
