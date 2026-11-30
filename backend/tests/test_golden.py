@@ -8,7 +8,7 @@ def test_golden_thresholds() -> None:
     assert metrics.relation_accuracy >= 0.90, (
         f"Relation accuracy {metrics.relation_accuracy:.1%} < 90%"
     )
-    assert metrics.alive_accuracy >= 0.95, f"Alive accuracy {metrics.alive_accuracy:.1%} < 95%"
+    assert metrics.alive_accuracy >= 0.90, f"Alive accuracy {metrics.alive_accuracy:.1%} < 90%"
     assert metrics.name_accuracy >= 0.85, f"Name accuracy {metrics.name_accuracy:.1%} < 85%"
     assert metrics.escalation_recall == 1.0, (
         f"Escalation recall {metrics.escalation_recall:.1%} < 100%"

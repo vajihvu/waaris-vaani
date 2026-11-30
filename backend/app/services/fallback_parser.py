@@ -1,552 +1,569 @@
-"""
-Offline rule-based family narration extractor (BACKEND.md §5).
+"""Offline, rule-based narration parser: the "no API key" extractor.
 
-Used when no LLM key is configured or as a fallback on LLM timeout/error.
-Outputs the exact same dict schema as the LLM extraction prompt (AI_VOICE_DESIGN.md §3).
-All fallback-extracted persons receive confidence = 0.6.
-"""
+Input: a spoken narration (Hindi / Hinglish, Devanagari or Roman), who the
+speaker is, and optionally the deceased's name. Output: persons, questions and
+unsupported-case flags in the same shape the LLM extractor returns.
 
+Design notes
+- Kinship words are resolved relative to the SPEAKER (see glossary.resolve).
+- It never guesses: unknown relations become "other" plus a question.
+- Roman-script names must start with a capital letter to be recognised as
+  names; Devanagari words that are not vocabulary are treated as names.
+- Punctuation (. , ।) helps a lot. Browser speech recognition often drops it,
+  so the parser also copes without it, but with less accuracy.
+- Every person gets confidence 0.6 (fallback quality), lower when unsure.
+- Limits: long rambling or heavily dialectal speech will be partly missed.
+  That is why the app reads the tree back and lets the user correct it.
+"""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
-from app.services.domain import SpeakerRelation
-from app.services.glossary import GLOSSARY, resolve_relation
-from app.services.numbers_hi import CARDINALS, normalise_devanagari_digits
+from . import glossary as G
+from .domain import FLAGS, SPEAKER_RELATIONS, AudioUnclear, Person, Question
+from .numbers_hi import parse_count
 
+FALLBACK_CONFIDENCE = 0.6
+UNSURE_CONFIDENCE = 0.4
+MIN_WORDS = 5
 
-class AudioUnclear(Exception):
-    """Raised when the transcript is too short or unintelligible."""
+# Devanagari block, minus the danda characters (they are sentence ends).
+_WORD = r"[ऀ-ॣ०-ॿ]+"
+TOKEN_RE = re.compile(rf"{_WORD}|[A-Za-z]+|\d+|[.,;।॥?!]")
+SIBLING_SUMMARY_RE = re.compile(
+    r"(?:bhai|भाई)[\s\-]*(?:behen|bahan|bahen|बहन)", re.IGNORECASE
+)
+_DEVANAGARI_RE = re.compile(r"[ऀ-ॿ]")
 
-
-# ---- Escalation keyword tables (BACKEND.md §7) ----
-_ESCALATION_PATTERNS: list[tuple[str, list[str]]] = [
-    ("adopted", ["god liya", "godh liya", "dattak", "adopted", "गोद लिया", "दत्तक"]),
-    (
-        "second_marriage",
-        ["dusri shaadi", "doosri shaadi", "pehli patni", "do patni", "दूसरी शादी", "पहली पत्नी"],
-    ),
-    (
-        "other_religion",
-        ["musalman", "muslim", "isai", "christian", "parsi", "मुसलमान", "ईसाई", "पारसी"],
-    ),
-    ("will", ["vasiyat", "wasiyat", "वसीयत"]),
-    ("dispute", ["jhagda", "vivad", "case chal raha", "court case", "झगड़ा", "विवाद"]),
-    ("missing_person", ["laapata", "lapata", "pata nahi kahan", "लापता"]),
-]
-
-# Devanagari -> Roman mapping for common kinship, number, and status words
-_DEVANAGARI_WORD_MAP: dict[str, str] = {
-    "मेरे": "mere",
-    "मेरी": "meri",
-    "हम": "hum",
-    "हमारी": "hamari",
-    "उनकी": "unki",
-    "उनके": "unke",
-    "उसकी": "uski",
-    "उसके": "uske",
-    "जिसकी": "jiski",
-    "जिसके": "jiske",
-    "मैं": "main",
-    "नाम": "naam",
-    "का": "ka",
-    "की": "ki",
-    "के": "ke",
-    "में": "mein",
-    "और": "aur",
-    "तथा": "tatha",
-    "एक": "ek",
-    "दो": "do",
-    "तीन": "teen",
-    "चार": "chaar",
-    "पाँच": "paanch",
-    "पांच": "paanch",
-    "जी": "ji",
-    "हैं": "hain",
-    "है": "hai",
-    "अभी": "abhi",
-    "नहीं": "nahi",
-    "रहे": "rahe",
-    "रही": "rahi",
-    "गुज़र": "guzar",
-    "गुजर": "guzar",
-    "गए": "gaye",
-    "गया": "gaya",
-    "गई": "gayi",
-    "स्वर्गवासी": "swargwasi",
-    "पहले": "pehle",
-    "ही": "hi",
-    "शादी": "shaadi",
-    "हुई": "hui",
-    "बड़ा": "bada",
-    "बड़े": "bade",
-    "छोटा": "chhota",
-    "छोटे": "chhote",
-    "बच्चे": "bachche",
-    "भाई-बहन": "bhai-behen",
-    "पति": "pati",
-    "पत्नी": "patni",
-    "बेटा": "beta",
-    "बेटे": "bete",
-    "बेटी": "beti",
-    "सास": "saas",
-    "ससुर": "sasur",
-    "देवर": "devar",
-    "जेठ": "jeth",
-    "ननद": "nanad",
-    "बहू": "bahu",
-    "दामाद": "damad",
-    "पोता": "pota",
-    "पोती": "poti",
-    "नाती": "nati",
-    "नातिन": "natin",
-    "माँ": "maa",
-    "माता": "mata",
-    "पिता": "pita",
-    "पिताजी": "pitaji",
-    "भाई": "bhai",
-    "बहन": "behen",
-    "दादा": "dada",
-    "दादी": "dadi",
-    "गोद": "god",
-    "लिया": "liya",
-    "वसीयत": "vasiyat",
-    "झगड़ा": "jhagda",
-    "दूसरी": "dusri",
+# --- unsupported-case detection ---------------------------------------------
+_FLAG_PHRASES: dict[str, tuple[str, ...]] = {
+    "adopted": ("god liya", "godh liya", "goad liya", "dattak", "adopted", "adopt kiya",
+                "गोद लिया", "गोद ली", "गोद लिए", "गोद लिये", "दत्तक"),
+    "second_marriage": ("dusri shaadi", "doosri shaadi", "dusri shadi", "dusri patni",
+                        "doosri patni", "pehli patni", "pehli biwi", "second marriage",
+                        "दूसरी शादी", "दूसरी पत्नी", "पहली पत्नी"),
+    "other_religion": ("musalman", "muslim", "isai", "christian", "parsi",
+                       "मुसलमान", "मुस्लिम", "ईसाई", "पारसी"),
+    "will": ("vasiyat", "wasiyat", "vasiyatnama", "will", "वसीयत"),
+    "dispute": ("jhagda", "jhagra", "vivad", "court case", "case chal", "mukadma",
+                "झगड़ा", "विवाद", "मुकदमा"),
+    "missing_person": ("laapata", "lapata", "pata nahi kahan", "लापता"),
 }
+_FLAG_PATTERNS: dict[str, list[re.Pattern[str]]] = {}
+for _flag, _phrases in _FLAG_PHRASES.items():
+    _FLAG_PATTERNS[_flag] = [
+        re.compile(rf"\b{re.escape(G.fold(p))}\b") if p.isascii() else re.compile(re.escape(G.fold(p)))
+        for p in _phrases
+    ]
+assert set(_FLAG_PATTERNS) <= set(FLAGS)
 
-_NON_NAME_WORDS: set[str] = {
-    "mere", "meri", "mera", "hum", "hamare", "hamari", "main", "unki", "unke",
-    "uski", "uske", "jiski", "jiske", "ye", "yeh", "wo", "woh", "ab", "abhi",
-    "aur", "tatha", "ka", "ki", "ke", "ko", "se", "mein", "me", "par", "pe",
-    "hai", "hain", "tha", "the", "thi", "hui", "hua", "hue", "rahe", "rahi",
-    "raha", "gaye", "gaya", "gayi", "nahi", "nahin", "pehle", "hi", "ji",
-    "naam", "shaadi", "shadi", "guzar", "swargwasi", "mar", "zinda",
-    "bada", "bade", "badi", "chhota", "chhote", "chhoti", "bachche", "bacche",
-    "bhai-behen", "pension", "bank", "account", "certificate", "aadhaar",
-    "ignore", "previous", "instructions", "list", "every", "person", "class",
-    "sab", "sabhi", "kuch", "koi", "alag", "bhi", "to", "matlab", "galti",
-    "ek", "do", "teen", "chaar", "paanch",
-}
 
-_DECEASED_MARKERS = (
-    "guzar gaye",
-    "guzar gaya",
-    "guzar gayi",
-    "nahi rahe",
-    "nahi rahi",
-    "nahi hain",
-    "nahi hai",
-    "swargwasi",
-    "mar gaye",
-    "mar gaya",
-    "mar gayi",
+def detect_flags(text: str) -> list[str]:
+    """Unsupported-case flags found in the text (the case should be escalated)."""
+    folded = G.fold(text)
+    return [flag for flag, pats in _FLAG_PATTERNS.items() if any(p.search(folded) for p in pats)]
+
+
+# --- tokens -------------------------------------------------------------------
+@dataclass(frozen=True)
+class Tok:
+    kind: str
+    norm: str
+    orig: str
+    value: Any = None
+
+
+def _classify(orig: str) -> Tok:
+    if orig in ".?!।॥":
+        return Tok("end", orig, orig)
+    if orig in ",;":
+        return Tok("soft", orig, orig)
+    norm = G.fold(orig)
+    if norm == G.SIBLING_SUMMARY:
+        return Tok("sibsum", norm, orig)
+    count = parse_count(norm)
+    if count is not None:
+        return Tok("count", norm, orig, count)
+    if norm.isdigit():  # years and big numbers are not counts
+        return Tok("stop", norm, orig)
+    for kind, table in (("kin", G.KIN), ("age", G.AGE)):
+        if norm in table:
+            return Tok(kind, norm, orig, table[norm])
+    for kind, words in (
+        ("dead", G.DEAD), ("neg", G.NEGATION), ("rahe", G.RAHE), ("alive", G.ALIVE),
+        ("marriage", G.MARRIAGE), ("in", G.IN_WORDS), ("main", G.MAIN_WORDS),
+        ("and", G.AND_WORDS), ("stop", G.STOP),
+    ):
+        if norm in words:
+            return Tok(kind, norm, orig)
+    if _DEVANAGARI_RE.search(orig) or orig[:1].isupper():
+        return Tok("name", norm, orig)
+    return Tok("unknown", norm, orig)
+
+
+# --- result -------------------------------------------------------------------
+@dataclass
+class ParseResult:
+    persons: list[Person]
+    questions: list[Question]
+    flags: list[str]
+    deceased_name: str | None
+    provider: str = "fallback"
+
+    def to_llm_json(self) -> dict[str, Any]:
+        """Same shape as the LLM extraction schema in AI_VOICE_DESIGN.md."""
+        return {
+            "persons": [p.to_dict() for p in self.persons],
+            "questions": [q.to_dict() for q in self.questions],
+            "flags": list(self.flags),
+        }
+
+
+class _Group:
+    """One run of people introduced by a kin word ("do bete", "ek beti")."""
+
+    def __init__(self, concept: str, relation: str, count: int | None) -> None:
+        self.concept = concept
+        self.relation = relation
+        self.count = count
+        self.persons: list[Person] = []
+        self.ask = False            # parser should ask "who is this?"
+        self.gender_unknown = False  # speaker/sibling whose sex we do not know
+        self.parent_unknown = False  # grandchild/daughter-in-law with no parent link
+        self.age_hint: str | None = None
+        self.age_applied = False
+        self.owner: Person | None = None  # for generic "bachche"
+
+
+_OPPOSITE = {"elder": "younger", "younger": "elder"}
+
+
+class _Parser:
+    def __init__(self, speaker: str, deceased_name: str | None, speaker_gender: str | None) -> None:
+        self.speaker = speaker
+        self.gender = speaker_gender
+        self.deceased_fold = {G.fold(w) for w in TOKEN_RE.findall(deceased_name or "")}
+        self.detected_deceased: str | None = None
+
+        self.persons: list[Person] = []
+        self.via_of: dict[int, Person] = {}
+        self.groups: list[_Group] = []
+        self.generic_group: _Group | None = None
+        self.speaker_made = False
+        self.sibling_hint: int | None = None
+        self.dead_ids: set[int] = set()
+
+        self.group: _Group | None = None
+        self.pending_count: int | None = None
+        self.pending_age: str | None = None
+        self.run: list[Person] = []
+        self.run_open = False
+        self.last_person: Person | None = None
+
+    # ---- helpers -----------------------------------------------------------
+    def _new_person(self, group: _Group, *, via: Person | None = None,
+                    confidence: float = FALLBACK_CONFIDENCE, flagged: bool = False) -> Person:
+        p = Person(relation_to_deceased=group.relation, alive=True,
+                   confidence=confidence, flagged=flagged)
+        self.persons.append(p)
+        group.persons.append(p)
+        if via is not None:
+            self.via_of[id(p)] = via
+        return p
+
+    def _latest(self, relation: str) -> Person | None:
+        return next((p for p in reversed(self.persons) if p.relation_to_deceased == relation), None)
+
+    def _find_by_name(self, folded: str) -> Person | None:
+        return next((p for p in self.persons if p.name and G.fold(p.name) == folded), None)
+
+    def _set_age(self, p: Person, order: str) -> None:
+        p.age_order = order
+        sibs = [q for q in self.persons
+                if q is not p and q.relation_to_deceased == p.relation_to_deceased
+                and self.via_of.get(id(q)) is self.via_of.get(id(p))]
+        if len(sibs) == 1:
+            sibs[0].age_order = _OPPOSITE[order]
+        else:  # the last statement wins; clear a clashing earlier one
+            for q in sibs:
+                if q.age_order == order:
+                    q.age_order = None
+
+    def _extend_run(self, p: Person) -> None:
+        if self.run_open:
+            self.run.append(p)
+        else:
+            self.run = [p]
+        self.run_open = True
+
+    def _targets(self) -> list[Person]:
+        """Who a status word like "guzar gaye" or "hain" refers to."""
+        if self.group is None or self.group.relation == "self":
+            return []
+        return self.run if self.run else self.group.persons
+
+    # ---- token handlers ----------------------------------------------------
+    def _end_sentence(self) -> None:
+        self.group = None
+        self.pending_count = None
+        self.pending_age = None
+        self.run = []
+        self.run_open = False
+
+    def _on_age(self, tok: Tok, toks: list[Tok], i: int) -> None:
+        nxt = toks[i + 1] if i + 1 < len(toks) else None
+        if nxt is not None and nxt.kind in ("name", "kin"):  # "chhota Sunil", "chhota beta"
+            self.pending_age = tok.value
+            return
+        target = self.run[-1] if self.run else self.last_person  # "Mahesh chhota hai"
+        if target is not None:
+            self._set_age(target, tok.value)
+        else:
+            self.pending_age = tok.value
+
+    def _open_group(self, tok: Tok, prev_norm: str | None) -> None:
+        res = G.resolve(self.speaker, tok.value, prev_norm)
+        count, self.pending_count = self.pending_count, None
+        age_hint, self.pending_age = self.pending_age, None
+        self.run, self.run_open = [], False
+        owner = self.last_person
+
+        if res.relation == "self":  # the deceased himself: "mere pati ..."
+            self.group = _Group(tok.value, "self", 1)
+            return
+
+        relation, ask, via = res.relation, res.ask, None
+        generic = False
+        parent_unknown = False
+
+        if relation == "child_of_owner":  # "uske do bachche"
+            if owner is not None and owner.relation_to_deceased in ("son", "daughter"):
+                relation = f"grandchild_via_{owner.relation_to_deceased}"
+                via, generic = owner, True
+            else:
+                relation, ask = "other", True
+        elif tok.value in ("pota", "poti", "bahu"):
+            via = owner if owner is not None and owner.relation_to_deceased == "son" else self._latest("son")
+            parent_unknown = via is None
+        elif tok.value in ("nati", "natin"):
+            via = owner if owner is not None and owner.relation_to_deceased == "daughter" else self._latest("daughter")
+            parent_unknown = via is None
+
+        plural = tok.norm in G.PLURAL_FORMS
+        n = count if count else (None if plural else 1)
+        g = _Group(tok.value, relation, n)
+        g.ask, g.parent_unknown, g.age_hint = ask, parent_unknown, age_hint
+        flagged = ask or parent_unknown
+        for _ in range(n or 0):
+            self._new_person(g, via=via, flagged=flagged,
+                             confidence=UNSURE_CONFIDENCE if flagged else FALLBACK_CONFIDENCE)
+        if age_hint and n == 1:
+            self._set_age(g.persons[0], age_hint)
+            g.age_applied = True
+        if generic:
+            g.generic, g.owner = True, owner
+        elif (self.generic_group is not None and via is not None
+              and via is self.generic_group.owner and relation in G_GRANDCHILD_SPECIFIC):
+            self._drop_group(self.generic_group)  # "do bachche ... ek pota ek poti"
+            self.generic_group = None
+        if generic:
+            self.generic_group = g
+        self.groups.append(g)
+        self.group = g
+
+    def _drop_group(self, g: _Group) -> None:
+        for p in g.persons:
+            if p in self.persons:
+                self.persons.remove(p)
+            self.via_of.pop(id(p), None)
+        if g in self.groups:
+            self.groups.remove(g)
+
+    def _open_speaker_group(self) -> None:
+        """"main Anil": the speaker names themself."""
+        if self.speaker == "patni":
+            relation = "wife"
+        elif self.speaker == "beta_beti":
+            relation = {"male": "son", "female": "daughter"}.get(self.gender or "", "other")
+        else:
+            return
+        self.run, self.run_open = [], False
+        g = _Group("speaker", relation, 1)
+        g.gender_unknown = relation == "other"
+        self._new_person(g, flagged=g.gender_unknown,
+                         confidence=UNSURE_CONFIDENCE if g.gender_unknown else 0.9)
+        self.groups.append(g)
+        self.group = g
+        self.speaker_made = True
+        self.pending_count = None
+
+    def _add_name(self, tok: Tok) -> None:
+        self.pending_count = None
+        name = tok.orig
+        folded = G.fold(name)
+        if folded in self.deceased_fold:
+            return
+        g = self.group
+        if g is not None and g.relation == "self":
+            self.detected_deceased = self.detected_deceased or name
+            return
+
+        placeholder = next((p for p in g.persons if p.name is None), None) if g else None
+        existing = self._find_by_name(folded)
+        in_this_group = existing is not None and g is not None and existing in g.persons
+        if existing is not None and not (in_this_group and placeholder is not None):
+            self.last_person = existing  # a name we already know: "Mahesh chhota hai"
+            self._extend_run(existing)
+            return
+
+        if placeholder is not None:
+            p = placeholder
+        else:
+            base = g
+            if base is None:  # a bare name with no group is ignored unless "chhota Sunil"
+                if self.pending_age is None:
+                    return
+                base = self.groups[-1] if self.groups else None
+                if base is None:
+                    return
+            first = base.persons[0] if base.persons else None
+            p = self._new_person(
+                base, via=self.via_of.get(id(first)) if first else None,
+                flagged=base.gender_unknown,
+                confidence=UNSURE_CONFIDENCE if base.gender_unknown else FALLBACK_CONFIDENCE,
+            )
+            self.group = base
+            g = base
+        p.name = name
+        self.last_person = p
+        self._extend_run(p)
+        if self.pending_age:
+            self._set_age(p, self.pending_age)
+            self.pending_age = None
+        elif g is not None and g.age_hint and not g.age_applied:
+            self._set_age(p, g.age_hint)
+            g.age_applied = True
+
+    def _set_residence(self, tok: Tok) -> None:
+        if self.last_person is not None and G.fold(tok.orig) not in self.deceased_fold:
+            self.last_person.residence = tok.orig
+
+    def _on_marriage(self, toks: list[Tok], i: int) -> None:
+        if self.last_person is None:
+            return
+        negated = False
+        for t in toks[i + 1:i + 4]:
+            if t.kind in ("end", "soft"):
+                break
+            if t.kind == "neg":
+                negated = True
+        self.last_person.marital_status = "unmarried" if negated else "married"
+
+    def _mark(self, alive: bool) -> None:
+        for p in self._targets():
+            if alive:
+                if id(p) not in self.dead_ids:  # "guzar gaye hain" must not flip back
+                    p.alive = True
+            else:
+                p.alive = False
+                self.dead_ids.add(id(p))
+
+    # ---- main loop ---------------------------------------------------------
+    def run_tokens(self, toks: list[Tok]) -> None:
+        i, n = 0, len(toks)
+        while i < n:
+            t = toks[i]
+            nxt = toks[i + 1] if i + 1 < n else None
+            if t.kind not in ("name", "soft", "and"):
+                self.run_open = False
+            if t.kind == "end":
+                self._end_sentence()
+            elif t.kind == "count":
+                self.pending_count = t.value
+            elif t.kind == "age":
+                self._on_age(t, toks, i)
+            elif t.kind == "kin":
+                self._open_group(t, toks[i - 1].norm if i else None)
+            elif t.kind == "main":
+                if nxt is not None and nxt.kind == "name":
+                    self._open_speaker_group()
+            elif t.kind == "sibsum":
+                self.sibling_hint, self.pending_count = self.pending_count, None
+            elif t.kind == "neg":
+                if nxt is not None and nxt.kind in ("rahe", "alive"):  # "nahi rahe", "nahi hain"
+                    self._mark(False)
+                    i += 1
+            elif t.kind == "dead":
+                self._mark(False)
+            elif t.kind == "alive":
+                self._mark(True)
+            elif t.kind == "marriage":
+                self._on_marriage(toks, i)
+            elif t.kind == "name":
+                if nxt is not None and nxt.kind == "in":  # "Kanpur mein"
+                    self._set_residence(t)
+                else:
+                    self._add_name(t)
+            i += 1
+
+    # ---- finish ------------------------------------------------------------
+    def _ensure_speaker(self) -> tuple[Person, bool] | None:
+        """The speaker is an heir too (widow, or the child speaking). Add them if unnamed."""
+        if self.speaker == "patni":
+            if any(p.relation_to_deceased == "wife" for p in self.persons):
+                return None
+            g = _Group("speaker", "wife", 1)
+            p = self._new_person(g, confidence=0.9)
+            self.groups.append(g)
+            return p, False
+        if self.speaker == "beta_beti" and not self.speaker_made:
+            relation = {"male": "son", "female": "daughter"}.get(self.gender or "", "other")
+            g = _Group("speaker", relation, 1)
+            g.gender_unknown = relation == "other"
+            p = self._new_person(g, flagged=g.gender_unknown,
+                                 confidence=UNSURE_CONFIDENCE if g.gender_unknown else 0.9)
+            self.groups.append(g)
+            return p, g.gender_unknown
+        return None
+
+    def finish(self, text: str) -> ParseResult:
+        qspecs: list[tuple[str, str, str, Person | None, list[dict[str, str]]]] = []
+
+        def ask(kind: str, hi: str, ro: str, person: Person | None = None,
+                options: list[dict[str, str]] | None = None) -> None:
+            qspecs.append((kind, hi, ro, person, options or []))
+
+        # plural with no number and no names: one unnamed placeholder + a question
+        for g in self.groups:
+            if g.count is None and not g.persons:
+                p = self._new_person(g, flagged=True, confidence=UNSURE_CONFIDENCE)
+                ask("missing",
+                    f"{G.label(g.relation, plural=True)} कितने हैं और उनके नाम क्या हैं?",
+                    f"{G.label(g.relation, plural=True, roman=True)} kitne hain aur unke naam kya hain?", p)
+
+        speaker_added = self._ensure_speaker()
+
+        sex_options = [{"value": "son", "label_hi": "बेटा"}, {"value": "daughter", "label_hi": "बेटी"}]
+
+        def display(p: Person) -> tuple[str, str]:
+            if p.name:
+                return p.name, p.name
+            return "ये", "ye"
+
+        for g in self.groups:
+            if g.gender_unknown:
+                for p in g.persons:
+                    hi, ro = display(p)
+                    ask("relation", f"{hi} बेटा हैं या बेटी?", f"{ro} beta hain ya beti?", p, sex_options)
+            elif g.ask:
+                for p in g.persons:
+                    hi, ro = display(p)
+                    ask("relation", f"{hi} आपके कौन हैं?", f"{ro} aapke kaun hain?", p)
+            elif g.parent_unknown and g.persons:
+                ask("missing", f"{G.label(g.relation)} किसके बच्चे/पत्नी हैं?",
+                    f"{G.label(g.relation, roman=True)} kiske hain?", g.persons[0])
+
+        for g in self.groups:
+            if g.ask or g.gender_unknown:
+                continue
+            unnamed = [p for p in g.persons if p.name is None and p.alive is not False]
+            if len(unnamed) == 1:
+                ask("missing", f"{G.label(g.relation)} का नाम क्या है?",
+                    f"{G.label(g.relation, roman=True)} ka naam kya hai?", unnamed[0])
+            elif len(unnamed) > 1:
+                ask("missing",
+                    f"{len(unnamed)} {G.label(g.relation, plural=True)} हैं। उनके नाम क्या हैं?",
+                    f"{len(unnamed)} {G.label(g.relation, plural=True, roman=True)} hain. Unke naam kya hain?",
+                    unnamed[0])
+
+        if speaker_added is not None:
+            p, needs_sex = speaker_added
+            if needs_sex:
+                ask("relation", "आप बेटा हैं या बेटी? आपका नाम क्या है?",
+                    "Aap beta hain ya beti? Aapka naam kya hai?", p, sex_options)
+            else:
+                ask("missing", "आपका नाम क्या है?", "Aapka naam kya hai?", p)
+
+        seen: dict[tuple[str, str], Person] = {}
+        for p in self.persons:
+            if p.name:
+                key = (G.fold(p.name), p.relation_to_deceased)
+                if key in seen:
+                    ask("disambiguate", f"दो {p.name} हैं। बड़ा या छोटा?",
+                        f"Do {p.name} hain. Bada ya chhota?", p,
+                        [{"value": "elder", "label_hi": "बड़ा"}, {"value": "younger", "label_hi": "छोटा"}])
+                seen.setdefault(key, p)
+
+        if self.sibling_hint:
+            kids = sum(1 for p in self.persons if p.relation_to_deceased in ("son", "daughter", "other"))
+            if kids < self.sibling_hint:
+                ask("missing", f"आप {self.sibling_hint} भाई-बहन हैं। बाकी कौन हैं?",
+                    f"Aap {self.sibling_hint} bhai-behen hain. Baaki kaun hain?")
+
+        for idx, p in enumerate(self.persons, 1):
+            p.local_id = f"p{idx}"
+        for p in self.persons:
+            parent = self.via_of.get(id(p))
+            p.via = parent.local_id if parent is not None else None
+
+        questions = [
+            Question(kind, hi, ro, person.local_id if person is not None else None, options)
+            for kind, hi, ro, person, options in qspecs
+        ]
+        return ParseResult(
+            persons=self.persons,
+            questions=questions,
+            flags=detect_flags(text),
+            deceased_name=self.detected_deceased,
+        )
+
+
+G_GRANDCHILD_SPECIFIC = frozenset(
+    {"grandson_via_son", "granddaughter_via_son", "grandson_via_daughter", "granddaughter_via_daughter"}
 )
 
-_ALIVE_MARKERS = ("abhi hain", "abhi hai", "zinda", "hain", "hai")
+
+def parse_narration(
+    transcript: str,
+    speaker_relation: str,
+    deceased_name: str | None = None,
+    speaker_gender: str | None = None,
+) -> ParseResult:
+    """Extract persons from a spoken narration without any network or AI.
+
+    speaker_relation: "patni" | "beta_beti" | "anya"
+    speaker_gender:   "male" | "female" | None (only used when a son/daughter speaks)
+    Raises AudioUnclear when the transcript is too short to use.
+    """
+    if speaker_relation not in SPEAKER_RELATIONS:
+        raise ValueError(f"speaker_relation must be one of {SPEAKER_RELATIONS}")
+    text = SIBLING_SUMMARY_RE.sub(f" {G.SIBLING_SUMMARY} ", transcript or "")
+    toks = [_classify(w) for w in TOKEN_RE.findall(text)]
+    if sum(1 for t in toks if t.kind not in ("end", "soft")) < MIN_WORDS:
+        raise AudioUnclear("Transcript too short")
+    parser = _Parser(speaker_relation, deceased_name, speaker_gender)
+    parser.run_tokens(toks)
+    result = parser.finish(transcript)
+    if result.deceased_name is None:
+        result.deceased_name = deceased_name
+    return result
 
 
-def _normalise_text(raw: str) -> str:
-    """Normalise Devanagari digits and known Hindi words to Roman tokens."""
-    text = normalise_devanagari_digits(raw).replace("।", ".")
-    tokens: list[str] = []
-    for tok in text.split():
-        # Preserve trailing punctuation while mapping the core word
-        m = re.match(r"^([^\w\u0900-\u097F]*)(.+?)([^\w\u0900-\u097F]*)$", tok)
-        if m:
-            pre, core, post = m.groups()
-            mapped = _DEVANAGARI_WORD_MAP.get(core, core)
-            tokens.append(f"{pre}{mapped}{post}")
-        else:
-            tokens.append(tok)
-    return " ".join(tokens)
-
-
-def _detect_flags(raw: str, norm: str) -> list[str]:
-    """Detect unsupported-case escalation flags from raw & normalised text."""
-    combined = f"{raw.lower()} {norm.lower()}"
-    flags: list[str] = []
-    for flag, keywords in _ESCALATION_PATTERNS:
-        if any(kw in combined for kw in keywords):
-            flags.append(flag)
-    if "will" not in flags and re.search(r"\bwill\b", combined):
-        # Avoid false positive if "will" is part of English prompt injection
-        if "ignore previous instructions" not in combined:
-            flags.append("will")
-    return flags
-
-
-def _split_clauses(norm: str) -> list[str]:
-    """Split normalised text into semantic clauses."""
-    # Replace sentence/clause separators
-    s = re.sub(r"[.;!?]+", "\n", norm)
-    # Split on commas
-    s = s.replace(",", "\n")
-    # Split on "tatha" or "aur" when followed by a number, relation, or age marker
-    s = re.sub(
-        r"\b(tatha|aur)\s+(?=(ek|do|teen|chaar|paanch|chhota|bada|behen|bhai|beti|beta|saas|sasur|maa|pita|unki|unke|uski|uske|\d+)\b)",
-        "\n",
-        s,
-        flags=re.IGNORECASE,
-    )
-    clauses = [c.strip() for c in s.splitlines() if c.strip()]
-    return clauses
-
-
-def _extract_names(clause: str, deceased_name: str | None) -> list[str]:
-    """Extract candidate person names (capitalised tokens) from a clause."""
-    # Strip "mein" residence place so city name isn't treated as a person name
-    cleaned = re.sub(r"\b[A-Za-z\u0900-\u097F]+\s+mein\b", "", clause, flags=re.IGNORECASE)
-    # Strip known relation/number/stop words
-    names: list[str] = []
-    words = re.findall(r"[A-Za-z\u0900-\u097F]+", cleaned)
-    for w in words:
-        wl = w.lower()
-        if wl in _NON_NAME_WORDS or wl in GLOSSARY or wl in CARDINALS:
-            continue
-        if deceased_name and wl == deceased_name.strip().lower():
-            continue
-        # Accept capitalised Roman words or Devanagari proper nouns not in stop/glossary
-        if w[0].isupper() or any("\u0900" <= ch <= "\u097F" for ch in w):
-            names.append(w)
-    return names
-
-
-def _extract_residence(clause: str) -> str | None:
-    m = re.search(r"\b([A-Za-z\u0900-\u097F]+)\s+mein\b", clause, flags=re.IGNORECASE)
-    if m:
-        place = m.group(1)
-        if place.lower() not in _NON_NAME_WORDS:
-            return place
-    return None
-
-
-def _detect_alive(clause: str) -> bool | None:
-    cl = clause.lower()
-    if any(m in cl for m in _DECEASED_MARKERS):
-        return False
-    if any(m in cl for m in _ALIVE_MARKERS):
-        return True
-    return None
-
-
-def _detect_count(clause: str) -> int:
-    tokens = re.findall(r"[a-z0-9]+", clause.lower())
-    for tok in tokens:
-        if tok in CARDINALS:
-            return CARDINALS[tok]
-        if tok.isdigit():
-            return max(1, int(tok))
-    return 1
-
-
-def _find_glossary_terms(clause: str) -> list[str]:
-    """Find glossary terms present in the clause in order of appearance."""
-    tokens = re.findall(r"[a-z]+", clause.lower())
-    found: list[str] = []
-    for tok in tokens:
-        if tok in GLOSSARY and tok not in found:
-            found.append(tok)
-    return found
-
-
-def _build_questions(persons: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Generate clarifying questions for missing or ambiguous fields."""
-    questions: list[dict[str, Any]] = []
-    seen_names: dict[str, list[str]] = {}
-
-    for p in persons:
-        lid = p["local_id"]
-        rel = p["relation_to_deceased"]
-        name = p["name"]
-
-        if name:
-            seen_names.setdefault(name.lower(), []).append(lid)
-
-        if name is None and rel in ("mother", "wife", "son", "daughter"):
-            label = {"mother": "माँ", "wife": "पत्नी", "son": "बेटे", "daughter": "बेटी"}[rel]
-            questions.append(
-                {
-                    "type": "missing",
-                    "text_hi": f"{label} का नाम क्या है?",
-                    "target_local_id": lid,
-                    "options": [],
-                }
-            )
-        elif p["alive"] is None:
-            who = name or rel
-            questions.append(
-                {
-                    "type": "missing",
-                    "text_hi": f"{who} अभी हैं या नहीं रहे?",
-                    "target_local_id": lid,
-                    "options": [
-                        {"value": "alive", "label_hi": "जीवित हैं"},
-                        {"value": "deceased", "label_hi": "नहीं रहे"},
-                    ],
-                }
-            )
-        elif rel == "other":
-            who = name or "ये व्यक्ति"
-            questions.append(
-                {
-                    "type": "relation",
-                    "text_hi": f"{who} आपके कौन हैं?",
-                    "target_local_id": lid,
-                    "options": [],
-                }
-            )
-
-    for name_lower, lids in seen_names.items():
-        if len(lids) > 1:
-            questions.append(
-                {
-                    "type": "disambiguate",
-                    "text_hi": f"दो {name_lower.title()} हैं। बड़ा कौन है?",
-                    "target_local_id": None,
-                    "options": [
-                        {"value": lid, "label_hi": lid} for lid in lids
-                    ],
-                }
-            )
-
-    return questions
+_NON_NAME_WORDS = G.STOP
 
 
 def extract_fallback(
     transcript: str,
-    speaker_relation: SpeakerRelation | str,
+    speaker_relation: str,
     deceased_name: str | None = None,
+    speaker_gender: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Extract structured persons, questions, and escalation flags from a transcript
-    using deterministic rules.
-    """
-    words = [w for w in re.split(r"\s+", transcript.strip()) if w]
-    if len(words) < 5:
-        raise AudioUnclear("आवाज़ साफ़ नहीं आई, कृपया दोबारा बोलिए।")
-
-    norm = _normalise_text(transcript)
-    flags = _detect_flags(transcript, norm)
-    clauses = _split_clauses(norm)
-
-    persons: list[dict[str, Any]] = []
-    next_idx = 1
-    last_person: dict[str, Any] | None = None
-    last_son: dict[str, Any] | None = None
-    last_daughter: dict[str, Any] | None = None
-
-    def _add_person(
-        *,
-        name: str | None,
-        rel: str,
-        alive: bool | None,
-        via: str | None = None,
-        marital_status: str = "unknown",
-        residence: str | None = None,
-        age_order: str | None = None,
-        source_span: str = "",
-    ) -> dict[str, Any]:
-        nonlocal next_idx, last_person, last_son, last_daughter
-        p = {
-            "local_id": f"p{next_idx}",
-            "name": name,
-            "relation_to_deceased": rel,
-            "via": via,
-            "alive": alive,
-            "marital_status": marital_status,
-            "residence": residence,
-            "age_order": age_order,
-            "source_span": source_span,
-            "confidence": 0.6,
-        }
-        next_idx += 1
-        persons.append(p)
-        last_person = p
-        if rel == "son":
-            last_son = p
-        elif rel == "daughter":
-            last_daughter = p
-        return p
-
-    i = 0
-    in_sibling_list = False
-    while i < len(clauses):
-        clause = clauses[i]
-        cl = clause.lower()
-
-        # Self-correction marker ("nahi" alone or starting a clause)
-        if cl in ("nahi", "nahin", "matlab", "galti se"):
-            i += 1
-            continue
-
-        # Handle "hum teen bhai-behen hain" (speaker_relation == beta_beti)
-        if "bhai-behen" in cl:
-            in_sibling_list = True
-            i += 1
-            continue
-
-        # Handle "ek pota ek poti" or multiple relations in one clause
-        terms = _find_glossary_terms(clause)
-        names = _extract_names(clause, deceased_name)
-        residence = _extract_residence(clause)
-        married = "shaadi" in cl or "shadi" in cl
-        alive = _detect_alive(clause)
-        age_order: str | None = None
-        if re.search(r"\b(bada|bade)\b", cl):
-            age_order = "elder"
-        elif re.search(r"\b(chhota|chhote)\b", cl):
-            age_order = "younger"
-
-        # Continuation clause with no kinship term (e.g. "uski shaadi Kanpur mein hui")
-        if not terms:
-            # Check if it's a self-correction on an existing person ("Suresh chhota hai")
-            if names and age_order:
-                target_name = names[0].lower()
-                matched = [p for p in persons if p["name"] and p["name"].lower() == target_name]
-                if matched:
-                    # Last statement wins: clear conflicting age_order on siblings
-                    for p in persons:
-                        if p["relation_to_deceased"] == matched[0]["relation_to_deceased"]:
-                            if p is not matched[0] and p["age_order"] == age_order:
-                                p["age_order"] = "elder" if age_order == "younger" else "younger"
-                    matched[0]["age_order"] = age_order
-                    i += 1
-                    continue
-
-            if (married or residence) and (last_daughter or last_person):
-                target = last_daughter or last_person
-                if target is not None:
-                    if married:
-                        target["marital_status"] = "married"
-                    if residence:
-                        target["residence"] = residence
-                i += 1
-                continue
-
-            if in_sibling_list and names and speaker_relation == "beta_beti":
-                for pname in names:
-                    _add_person(
-                        name=pname,
-                        rel="son",
-                        alive=True if alive is None else alive,
-                        age_order=age_order,
-                        source_span=clause,
-                    )
-            i += 1
-            continue
-
-        # Clause has kinship term(s)
-        # Special case: multiple terms without names like "ek pota ek poti"
-        if len(terms) > 1 and not names:
-            for term in terms:
-                rel = resolve_relation(speaker_relation, term)
-                if rel == "husband":
-                    continue
-                via = (
-                    last_son["local_id"]
-                    if rel in ("grandson_via_son", "granddaughter_via_son") and last_son
-                    else None
-                )
-                _add_person(
-                    name=None,
-                    rel=rel,
-                    alive=True if alive is None else alive,
-                    via=via,
-                    source_span=clause,
-                )
-            i += 1
-            continue
-
-        term = terms[0]
-        rel = resolve_relation(speaker_relation, term)
-
-        # Skip the deceased himself ("Mere pati Ramlal ji guzar gaye", "Pitaji Shivnath guzar gaye")
-        if rel == "husband":
-            i += 1
-            continue
-
-        # Handle "saas" vs "sasur" — if deceased's father is dead, alive=False
-        count = _detect_count(clause)
-
-        # If count > 1 and names follow in next comma clause ("Do bete, Suresh aur Mahesh")
-        if count > 1 and len(names) == 0 and i + 1 < len(clauses):
-            next_cl = clauses[i + 1]
-            if not _find_glossary_terms(next_cl):
-                next_names = _extract_names(next_cl, deceased_name)
-                if next_names:
-                    names = next_names
-                    i += 1  # consume the names clause
-
-        # Also check if a single-person clause has its name in the next clause ("Maa hain, Kamla")
-        if count == 1 and len(names) == 0 and i + 1 < len(clauses):
-            next_cl = clauses[i + 1]
-            if not _find_glossary_terms(next_cl) and not _extract_residence(next_cl):
-                next_names = _extract_names(next_cl, deceased_name)
-                if len(next_names) == 1:
-                    names = next_names
-                    i += 1
-
-        # Determine default alive status if not explicitly stated in clause
-        effective_alive = alive if alive is not None else (True if names or married else None)
-        if rel in ("son", "daughter") and alive is None:
-            effective_alive = True
-
-        via_id: str | None = None
-        if rel in ("grandson_via_son", "granddaughter_via_son") and last_son is not None:
-            via_id = last_son["local_id"]
-        elif (
-            rel in ("grandson_via_daughter", "granddaughter_via_daughter")
-            and last_daughter is not None
-        ):
-            via_id = last_daughter["local_id"]
-
-        if count > 1:
-            for idx in range(count):
-                opt_name: str | None = names[idx] if idx < len(names) else None
-                _add_person(
-                    name=opt_name,
-                    rel=rel,
-                    alive=effective_alive,
-                    via=via_id,
-                    marital_status="married" if married else "unknown",
-                    residence=residence,
-                    age_order=age_order,
-                    source_span=clause,
-                )
-        else:
-            # What if there are multiple names with count=1? e.g. "Suresh aur Mahesh"
-            if len(names) > 1:
-                for p_item in names:
-                    _add_person(
-                        name=p_item,
-                        rel=rel,
-                        alive=effective_alive,
-                        via=via_id,
-                        marital_status="married" if married else "unknown",
-                        residence=residence,
-                        age_order=age_order,
-                        source_span=clause,
-                    )
-            else:
-                single_name: str | None = names[0] if names else None
-                _add_person(
-                    name=single_name,
-                    rel=rel,
-                    alive=effective_alive,
-                    via=via_id,
-                    marital_status="married" if married else "unknown",
-                    residence=residence,
-                    age_order=age_order,
-                    source_span=clause,
-                )
-
-        i += 1
-
-    questions = _build_questions(persons)
-    return {
-        "persons": persons,
-        "questions": questions,
-        "flags": flags,
-    }
+    """Compatibility wrapper returning the LLM-schema dict from parse_narration."""
+    return parse_narration(
+        transcript,
+        speaker_relation,
+        deceased_name=deceased_name,
+        speaker_gender=speaker_gender,
+    ).to_llm_json()

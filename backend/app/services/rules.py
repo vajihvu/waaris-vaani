@@ -1,240 +1,143 @@
-"""
-Deterministic Hindu Succession Act (Class I / Class II) rules engine.
+"""Deterministic succession rules: who is a Class I heir.
 
-Scope: Hindu, male deceased, intestate (no will).
-The LLM NEVER decides inheritance — only this module does.
-"""
+SCOPE: Hindu, male deceased, no will (Hindu Succession Act, 1956 as amended).
+The LLM and the fallback parser only EXTRACT people. This module alone decides
+the class of each person, so the law stays auditable and unit-tested.
 
+This is a preparation aid, not legal advice. Have a lawyer review the table
+before any real-world use. Not handled: great-grandchildren, remarriage rules,
+joint-family property, state amendments, Class II ranking between entries.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
 
-from app.services.domain import HeirClass, Person
+from .domain import Person
 
-_GRANDCHILD_RELATIONS = {
-    "grandson_via_son",
-    "granddaughter_via_son",
-    "grandson_via_daughter",
-    "granddaughter_via_daughter",
-}
+CLASS_I_DIRECT = frozenset({"wife", "son", "daughter", "mother"})
+GRANDCHILD = frozenset(
+    {
+        "grandson_via_son",
+        "granddaughter_via_son",
+        "grandson_via_daughter",
+        "granddaughter_via_daughter",
+        "grandchild_via_son",
+        "grandchild_via_daughter",
+    }
+)
+# People who count as Class I only when the child they hang off has died first.
+PREDECEASED_BRANCH = GRANDCHILD | {"daughter_in_law_widow"}
+CLASS_II = frozenset({"father", "brother", "sister"})
 
 
 @dataclass(frozen=True)
 class Classification:
-    """Classification result for one person."""
-
     person_id: str
-    heir_class: HeirClass
+    heir_class: str  # I | II | OTHER | NOT_APPLICABLE | UNKNOWN
     reason_hi: str
     reason_en: str
 
 
-def _classify_one(person: Person, by_id: dict[str, Person]) -> Classification:
-    """Classify a single person according to BACKEND.md §6."""
-    pid = person.local_id
-    rel = person.relation_to_deceased
+def _c(p: Person, cls: str, hi: str, en: str) -> Classification:
+    return Classification(p.local_id, cls, hi, en)
 
-    if person.alive is None:
-        return Classification(
-            person_id=pid,
-            heir_class="UNKNOWN",
-            reason_hi="जीवित होने की जानकारी नहीं है",
-            reason_en="Alive status unknown; question needed",
-        )
 
-    if person.alive is False:
-        return Classification(
-            person_id=pid,
-            heir_class="NOT_APPLICABLE",
-            reason_hi="देहांत हो चुका है",
-            reason_en="Deceased",
-        )
+def _classify_one(p: Person, by_id: dict[str, Person]) -> Classification:
+    rel = p.relation_to_deceased
 
-    # Alive is True from here onward
-    if rel == "wife":
-        return Classification(
-            person_id=pid,
-            heir_class="I",
-            reason_hi="पत्नी (विधवा) — पहली श्रेणी की वारिस",
-            reason_en="Widow — Class I heir",
-        )
-    if rel == "son":
-        return Classification(
-            person_id=pid,
-            heir_class="I",
-            reason_hi="बेटा — पहली श्रेणी का वारिस",
-            reason_en="Son — Class I heir",
-        )
-    if rel == "daughter":
-        return Classification(
-            person_id=pid,
-            heir_class="I",
-            reason_hi="बेटी — पहली श्रेणी की वारिस",
-            reason_en="Daughter — Class I heir",
-        )
-    if rel == "mother":
-        return Classification(
-            person_id=pid,
-            heir_class="I",
-            reason_hi="माँ — पहली श्रेणी की वारिस",
-            reason_en="Mother — Class I heir",
-        )
+    if p.alive is None:
+        return _c(p, "UNKNOWN", "जीवित हैं या नहीं, यह पता नहीं", "Unknown whether alive")
+    if p.alive is False:
+        return _c(p, "NOT_APPLICABLE", "अब जीवित नहीं हैं", "Deceased")
 
-    if rel in _GRANDCHILD_RELATIONS:
-        if person.via_person_id is None:
-            return Classification(
-                person_id=pid,
-                heir_class="UNKNOWN",
-                reason_hi="माता/पिता की जानकारी स्पष्ट नहीं है",
-                reason_en="Parent link (via) missing; question needed",
-            )
-        parent = by_id.get(person.via_person_id)
+    if rel in CLASS_I_DIRECT:
+        reasons = {
+            "wife": ("पत्नी - पहली श्रेणी की वारिस", "Widow - Class I heir"),
+            "son": ("बेटा - पहली श्रेणी का वारिस", "Son - Class I heir"),
+            "daughter": (
+                "बेटी - पहली श्रेणी की वारिस; शादी से हक़ नहीं बदलता",
+                "Daughter - Class I heir; marriage does not change this",
+            ),
+            "mother": ("माँ - पहली श्रेणी की वारिस", "Mother - Class I heir"),
+        }
+        return _c(p, "I", *reasons[rel])
+
+    if rel in PREDECEASED_BRANCH:
+        parent = by_id.get(p.via) if p.via else None
         if parent is None or parent.alive is None:
-            return Classification(
-                person_id=pid,
-                heir_class="UNKNOWN",
-                reason_hi="माता/पिता जीवित हैं या नहीं, यह स्पष्ट नहीं है",
-                reason_en="Parent alive status unknown; question needed",
+            return _c(
+                p,
+                "UNKNOWN",
+                "किसके बच्चे/पत्नी हैं या वे जीवित हैं, यह पता नहीं",
+                "Parent or spouse link unknown",
             )
-        if parent.alive is False:
-            return Classification(
-                person_id=pid,
-                heir_class="I",
-                reason_hi="पूर्व-मृत संतान के बच्चे — पहली श्रेणी के वारिस",
-                reason_en="Child of predeceased son/daughter — Class I heir",
+        if parent.alive:
+            return _c(
+                p,
+                "NOT_APPLICABLE",
+                "माता/पिता या पति जीवित हैं, इसलिए सीधा हक़ नहीं",
+                "Parent or husband is alive, so no direct claim",
             )
-        return Classification(
-            person_id=pid,
-            heir_class="OTHER",
-            reason_hi="माता/पिता जीवित हैं, इसलिए पहली श्रेणी में नहीं",
-            reason_en="Parent is alive; not a Class I heir",
+        return _c(
+            p,
+            "I",
+            "पहले गुज़र चुके बेटे/बेटी की शाखा - पहली श्रेणी",
+            "Branch of a predeceased son or daughter - Class I",
         )
 
-    if rel == "daughter_in_law_widow":
-        if person.via_person_id is not None:
-            husband = by_id.get(person.via_person_id)
-            if husband is not None and husband.alive is True:
-                return Classification(
-                    person_id=pid,
-                    heir_class="OTHER",
-                    reason_hi="पति जीवित हैं, इसलिए पहली श्रेणी में नहीं",
-                    reason_en="Husband is alive; not a widow of predeceased son",
-                )
-            if husband is not None and husband.alive is None:
-                return Classification(
-                    person_id=pid,
-                    heir_class="UNKNOWN",
-                    reason_hi="पति जीवित हैं या नहीं, यह स्पष्ट नहीं है",
-                    reason_en="Predeceased son status unknown",
-                )
-        return Classification(
-            person_id=pid,
-            heir_class="I",
-            reason_hi="पूर्व-मृत बेटे की विधवा — पहली श्रेणी की वारिस",
-            reason_en="Widow of predeceased son — Class I heir",
+    if rel in CLASS_II:
+        return _c(
+            p,
+            "II",
+            "दूसरी श्रेणी - तभी जब पहली श्रेणी का कोई वारिस न हो",
+            "Class II - only if there is no Class I heir",
         )
 
-    if rel == "father":
-        return Classification(
-            person_id=pid,
-            heir_class="II",
-            reason_hi="पिता — दूसरी श्रेणी (पहली श्रेणी के वारिस न होने पर ही मान्य)",
-            reason_en="Father — Class II (only if no Class I heir)",
-        )
-    if rel in ("brother", "sister"):
-        label = "भाई" if rel == "brother" else "बहन"
-        label_en = "Brother" if rel == "brother" else "Sister"
-        return Classification(
-            person_id=pid,
-            heir_class="II",
-            reason_hi=f"{label} — दूसरी श्रेणी (पहली श्रेणी के वारिस न होने पर ही मान्य)",
-            reason_en=f"{label_en} — Class II (only if no Class I heir)",
-        )
-
-    return Classification(
-        person_id=pid,
-        heir_class="OTHER",
-        reason_hi="पहली श्रेणी में नहीं, ऑपरेटर से जाँच करवाएँ",
-        reason_en="Not Class I, check with operator",
-    )
+    return _c(p, "OTHER", "पहली श्रेणी में नहीं - ऑपरेटर से पूछें", "Not Class I - check with operator")
 
 
 def classify(persons: list[Person]) -> list[Classification]:
-    """Classify every person deterministically under the Hindu Succession Act."""
+    """One Classification per person, in the same order."""
     by_id = {p.local_id: p for p in persons}
     return [_classify_one(p, by_id) for p in persons]
 
 
 def class_ii_applicable(classifications: list[Classification]) -> bool:
-    """Return True only when there are no Class I heirs."""
-    return not any(c.heir_class == "I" for c in classifications)
+    """Class II heirs count only when there is no Class I heir and nothing is unknown."""
+    return not any(c.heir_class in ("I", "UNKNOWN") for c in classifications)
 
 
-def indicative_shares(persons: list[Person]) -> dict[str, Fraction]:
+def indicative_shares(
+    persons: list[Person], classifications: list[Classification] | None = None
+) -> dict[str, Fraction] | None:
+    """Illustrative Class I shares (Section 10 style). INDICATIVE ONLY.
+
+    Widows together take one share; each surviving son, daughter and the mother
+    take one share each; each predeceased son's or daughter's branch together
+    takes one share, split equally inside the branch.
+
+    Returns None when the answer would be unsafe to show: anything unknown,
+    any flagged person, or no Class I heir at all.
     """
-    Compute indicative Class I shares under Section 10 of the Hindu Succession Act.
+    cls = classifications if classifications is not None else classify(persons)
+    if any(c.heir_class == "UNKNOWN" for c in cls) or any(p.flagged for p in persons):
+        return None
+    heirs = [p for p, c in zip(persons, cls) if c.heir_class == "I"]
+    if not heirs:
+        return None
 
-    Rules:
-    - Living widow(s) together take 1 share.
-    - Each living son, daughter, and mother takes 1 share each.
-    - Each predeceased son or daughter with living Class I descendants
-      (children or widow of predeceased son) takes 1 branch share, divided
-      equally among those living Class I descendants.
-
-    Returns a mapping {local_id: Fraction}. Returns empty dict if no Class I heirs.
-    """
-    classifications = classify(persons)
-    class_i_ids = {c.person_id for c in classifications if c.heir_class == "I"}
-    if not class_i_ids:
-        return {}
-
-    by_id = {p.local_id: p for p in persons}
-    class_i_persons = [p for p in persons if p.local_id in class_i_ids]
-
-    widows = [p for p in class_i_persons if p.relation_to_deceased == "wife"]
-    direct_heirs = [
-        p
-        for p in class_i_persons
-        if p.relation_to_deceased in ("son", "daughter", "mother")
-    ]
-    descendant_heirs = [
-        p
-        for p in class_i_persons
-        if p.relation_to_deceased in _GRANDCHILD_RELATIONS
-        or p.relation_to_deceased == "daughter_in_law_widow"
-    ]
-
-    # Group branch heirs by their predeceased parent's local_id
-    branches: dict[str, list[Person]] = {}
-    for p in descendant_heirs:
-        branch_key = p.via_person_id or f"_unlinked_{p.local_id}"
-        branches.setdefault(branch_key, []).append(p)
-
-    # Filter out any branch whose parent is not actually a person if unlinked?
-    # Keep all branches with at least one Class I descendant.
-    total_units = (
-        (1 if widows else 0)
-        + len(direct_heirs)
-        + len(branches)
-    )
-    if total_units == 0:
-        return {}
-
-    shares: dict[str, Fraction] = {}
+    units: list[list[Person]] = []
+    widows = [p for p in heirs if p.relation_to_deceased == "wife"]
     if widows:
-        widow_share = Fraction(1, total_units * len(widows))
-        for w in widows:
-            shares[w.local_id] = widow_share
+        units.append(widows)
+    units.extend([p] for p in heirs if p.relation_to_deceased in ("son", "daughter", "mother"))
 
-    unit = Fraction(1, total_units)
-    for p in direct_heirs:
-        shares[p.local_id] = unit
+    branches: dict[str, list[Person]] = {}
+    for p in heirs:
+        if p.relation_to_deceased in PREDECEASED_BRANCH and p.via:
+            branches.setdefault(p.via, []).append(p)
+    units.extend(branches.values())
 
-    for branch_key, members in branches.items():
-        _ = by_id.get(branch_key)  # branch represents 1 share divided among members
-        member_share = Fraction(1, total_units * len(members))
-        for m in members:
-            shares[m.local_id] = member_share
-
-    return shares
+    per_unit = Fraction(1, len(units))
+    return {p.local_id: per_unit / len(unit) for unit in units for p in unit}
