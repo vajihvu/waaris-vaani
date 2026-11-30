@@ -2,63 +2,56 @@
  * App.tsx — root component with routing.
  *
  * Routes:
- *   /                        → WelcomeScreen (consent)
- *   /case/:id                → CaseScreen (narrate → review → questions)  [Phase 5]
- *   /case/:id/documents      → DocumentsScreen                            [Phase 6]
+ *   /                    → WelcomeScreen (consent)
+ *   /setup               → SetupScreen (speaker relation + deceased name)
+ *   /case/:id            → CaseScreen (narrate → review → questions / escalation)
+ *   /case/:id/documents  → Documents view (completed in Phase 6)
  *
- * Case ID is stored in localStorage so a refresh resumes from /case/:id.
+ * Note: /case/:id/documents is a client-side React Router route;
+ * backend API endpoints live under /api/cases/:id/*.
  */
 
-import { BrowserRouter, Routes, Route, useNavigate } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { CaseScreen } from "./screens/CaseScreen";
+import { SetupScreen } from "./screens/SetupScreen";
 import { WelcomeScreen } from "./screens/WelcomeScreen";
 import { hi } from "./i18n/hi";
 
-// ---- Placeholder screens (replaced in Phases 5 & 6) ------------------
-
-function CasePlaceholder() {
+function DocumentsPlaceholder() {
+  const navigate = useNavigate();
   return (
-    <main
-      style={{
-        maxWidth: "420px",
-        margin: "40px auto",
-        padding: "24px 16px",
-        textAlign: "center",
-      }}
-    >
-      <h2 style={{ fontSize: "1.5rem", marginBottom: "16px" }}>
-        {hi.app_name}
-      </h2>
-      <p style={{ color: "#6b7280", fontSize: "1rem" }}>
-        केस फ़्लो Phase 5 में तैयार होगा।
-      </p>
+    <main style={{ maxWidth: "460px", margin: "40px auto", padding: "16px", textAlign: "center" }}>
+      <h1 style={{ fontSize: "1.6rem", marginBottom: "12px" }}>{hi.docs_title}</h1>
+      <p style={{ color: "#374151", marginBottom: "16px" }}>{hi.verify_banner}</p>
+      <button
+        type="button"
+        onClick={() => navigate("/")}
+        style={{ background: "#1d4ed8", color: "#ffffff", padding: "12px 20px" }}
+      >
+        मुख्य पृष्ठ पर जाएँ
+      </button>
     </main>
   );
 }
-
-// ---- Welcome with navigation ------------------------------------------
 
 function WelcomeWithNav() {
   const navigate = useNavigate();
 
   function handleConsent() {
-    // Phase 5: create case via API and navigate to /case/:id
-    // For Phase 1, navigate to a placeholder
-    navigate("/case/demo");
+    navigate("/setup");
   }
 
   return <WelcomeScreen onConsent={handleConsent} />;
 }
-
-// ---- Root ----------------------------------------------------------------
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<WelcomeWithNav />} />
-        <Route path="/case/:id" element={<CasePlaceholder />} />
-        <Route path="/case/:id/documents" element={<CasePlaceholder />} />
-        {/* Catch-all → back to welcome */}
+        <Route path="/setup" element={<SetupScreen />} />
+        <Route path="/case/:id" element={<CaseScreen />} />
+        <Route path="/case/:id/documents" element={<DocumentsPlaceholder />} />
         <Route path="*" element={<WelcomeWithNav />} />
       </Routes>
     </BrowserRouter>
